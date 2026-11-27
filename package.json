@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "concurrently -k -p \"[{name}]\" -n \"GATEWAY,WEB\" -c \"cyan,magenta\" \"pnpm --filter gateway dev\" \"pnpm --filter web dev\"",
     "typecheck": "pnpm -r --stream typecheck",
+    "test": "pnpm -r --stream test",
     "lint": "pnpm -r --stream lint",
     "build": "pnpm -r --stream build"
   },
