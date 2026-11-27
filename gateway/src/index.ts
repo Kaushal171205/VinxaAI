@@ -1,7 +1,8 @@
 import Fastify from 'fastify';
 import fastifyWebsocket from '@fastify/websocket';
 import { config } from './config.js';
-import { ServerMessage } from '@wrapup/shared';
+import { registerMeetingRoutes } from './routes/meetings.js';
+import { registerStreamHandler } from './ws/streamHandler.js';
 
 const server = Fastify({
   logger: {
@@ -25,38 +26,11 @@ async function main() {
       };
     });
 
-    // WebSocket gateway endpoint
-    await server.register(async function (fastify) {
-      fastify.get('/ws', { websocket: true }, (socket, req) => {
-        server.log.info({ ip: req.ip }, 'Client WebSocket connected');
+    // Register REST meeting routes (/meetings, /meetings/:id/stop)
+    await server.register(registerMeetingRoutes);
 
-        socket.on('message', (data: Buffer | string) => {
-          try {
-            if (typeof data === 'string') {
-              server.log.info({ text: data }, 'Received text control message');
-            } else {
-              // Binary audio chunk (PCM16 16kHz mono)
-              server.log.debug(`Received binary audio chunk of ${data.byteLength} bytes`);
-            }
-          } catch (err) {
-            server.log.error(err, 'Error handling client message');
-            const errorMsg: ServerMessage = {
-              type: 'error',
-              message: err instanceof Error ? err.message : 'Unknown WebSocket error'
-            };
-            socket.send(JSON.stringify(errorMsg));
-          }
-        });
-
-        socket.on('close', (code, reason) => {
-          server.log.info({ code, reason: reason.toString() }, 'Client WebSocket disconnected');
-        });
-
-        socket.on('error', (err) => {
-          server.log.error(err, 'WebSocket socket error');
-        });
-      });
-    });
+    // Register WebSocket /stream endpoint
+    await server.register(registerStreamHandler);
 
     const address = await server.listen({
       port: config.GATEWAY_PORT,

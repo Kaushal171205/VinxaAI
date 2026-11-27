@@ -194,3 +194,6 @@ export interface SpikeChecklistItem {
   status: 'passed' | 'failed' | 'untested';
   notes?: string;
 }
+
+export * from './frame.js';
+

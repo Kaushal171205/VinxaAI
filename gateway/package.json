@@ -12,6 +12,7 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
     "test:db": "tsx scripts/test-db.ts",
+    "client:fake": "tsx scripts/fake-client.ts",
     "spike:stt": "tsx scripts/stt-spike.ts",
     "spike:llm": "tsx scripts/llm-spike.ts"
   },
@@ -21,12 +22,14 @@
     "dotenv": "^16.4.7",
     "drizzle-orm": "^0.38.4",
     "fastify": "^4.28.1",
+    "jsonwebtoken": "^9.0.3",
     "nanoid": "^5.0.9",
     "postgres": "^3.4.5",
     "ws": "^8.18.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^20.14.0",
     "@types/ws": "^8.5.10",
     "drizzle-kit": "^0.30.2",
