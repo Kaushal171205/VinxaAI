@@ -126,6 +126,12 @@ export const ClientMomentMessageSchema = z.object({
   label: z.string().min(1)
 });
 
+export const ClientSpeakerRenameMessageSchema = z.object({
+  type: z.literal('rename_speaker'),
+  oldName: z.string().min(1),
+  newName: z.string().min(1)
+});
+
 export const ClientStopMessageSchema = z.object({
   type: z.literal('stop')
 });
@@ -134,6 +140,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   ClientStartMessageSchema,
   ClientAudioControlMessageSchema,
   ClientMomentMessageSchema,
+  ClientSpeakerRenameMessageSchema,
   ClientStopMessageSchema
 ]);
 
@@ -171,6 +178,11 @@ export const ServerNotesReadyMessageSchema = z.object({
   notes: NotesSchema
 });
 
+export const ServerMomentMessageSchema = z.object({
+  type: z.literal('moment'),
+  moment: MomentSchema
+});
+
 export const ServerErrorMessageSchema = z.object({
   type: z.literal('error'),
   message: z.string(),
@@ -183,6 +195,7 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
   ServerStatusMessageSchema,
   ServerLatencyMessageSchema,
   ServerNotesReadyMessageSchema,
+  ServerMomentMessageSchema,
   ServerErrorMessageSchema
 ]);
 

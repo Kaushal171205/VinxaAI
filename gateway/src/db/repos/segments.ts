@@ -1,4 +1,4 @@
-import { eq, asc } from 'drizzle-orm';
+import { eq, asc, and } from 'drizzle-orm';
 import { db } from '../index.js';
 import { segments, Segment, NewSegment } from '../schema.js';
 
@@ -41,4 +41,18 @@ export async function listSegments(meetingId: string): Promise<Segment[]> {
     .from(segments)
     .where(eq(segments.meetingId, meetingId))
     .orderBy(asc(segments.startMs));
+}
+
+/**
+ * Renames all segments with a given speaker name in a meeting
+ */
+export async function renameSpeakerInSegments(
+  meetingId: string,
+  oldSpeaker: string,
+  newSpeaker: string
+): Promise<void> {
+  await db
+    .update(segments)
+    .set({ speaker: newSpeaker })
+    .where(and(eq(segments.meetingId, meetingId), eq(segments.speaker, oldSpeaker)));
 }

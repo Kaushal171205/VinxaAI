@@ -2,6 +2,7 @@ import {
   AudioChannel,
   TranscriptEvent,
   ServerMessage,
+  Moment,
   encodeFrame
 } from '@wrapup/shared';
 
@@ -9,6 +10,7 @@ export type ConnectionState = 'connecting' | 'live' | 'reconnecting' | 'closed';
 
 export interface StreamClientCallbacks {
   onTranscript?: (event: TranscriptEvent) => void;
+  onMoment?: (moment: Moment) => void;
   onStatus?: (status: string, details?: unknown) => void;
   onLatency?: (latencyMs: number, details?: unknown) => void;
   onError?: (err: Error) => void;
@@ -122,6 +124,8 @@ export class StreamClient {
               this.callbacks.onStatus?.(msg.status, msg.details);
             } else if (msg.type === 'transcript') {
               this.callbacks.onTranscript?.(msg.event);
+            } else if (msg.type === 'moment') {
+              this.callbacks.onMoment?.(msg.moment);
             } else if (msg.type === 'latency') {
               this.callbacks.onLatency?.(msg.latencyMs, msg);
             } else if (msg.type === 'error') {
@@ -213,6 +217,21 @@ export class StreamClient {
           type: 'moment',
           atMs,
           label
+        })
+      );
+    }
+  }
+
+  /**
+   * Sends a speaker rename notification
+   */
+  sendSpeakerRename(oldName: string, newName: string): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(
+        JSON.stringify({
+          type: 'rename_speaker',
+          oldName,
+          newName
         })
       );
     }

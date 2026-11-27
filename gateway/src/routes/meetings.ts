@@ -2,7 +2,14 @@ import crypto from 'node:crypto';
 import { FastifyInstance } from 'fastify';
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
-import { createMeeting, getMeetingById, updateMeetingStatus } from '../db/repos/index.js';
+import {
+  createMeeting,
+  getMeetingById,
+  updateMeetingStatus,
+  addMoment,
+  listMoments,
+  renameSpeakerInSegments
+} from '../db/repos/index.js';
 import { sessionManager } from '../ws/sessionManager.js';
 
 interface CreateMeetingBody {
@@ -73,5 +80,56 @@ export async function registerMeetingRoutes(fastify: FastifyInstance): Promise<v
       status: updated.status,
       endedAt: updated.endedAt
     });
+  });
+
+  /**
+   * POST /meetings/:id/moments
+   * Saves a highlighted moment for the meeting
+   */
+  fastify.post<{
+    Params: { id: string };
+    Body: { atMs: number; label: string };
+  }>('/meetings/:id/moments', async (req, reply) => {
+    const { id } = req.params;
+    const { atMs, label } = req.body || {};
+
+    const saved = await addMoment({
+      meetingId: id,
+      atMs: typeof atMs === 'number' ? atMs : 0,
+      label: typeof label === 'string' && label.trim() ? label.trim() : 'Highlight'
+    });
+
+    return reply.status(201).send(saved);
+  });
+
+  /**
+   * GET /meetings/:id/moments
+   * Retrieves all moments for the meeting
+   */
+  fastify.get<{ Params: { id: string } }>('/meetings/:id/moments', async (req, reply) => {
+    const { id } = req.params;
+    const momentsList = await listMoments(id);
+    return reply.send(momentsList);
+  });
+
+  /**
+   * PATCH /meetings/:id/speakers
+   * Updates speaker label across existing segments and live session
+   */
+  fastify.patch<{
+    Params: { id: string };
+    Body: { oldName: string; newName: string };
+  }>('/meetings/:id/speakers', async (req, reply) => {
+    const { id } = req.params;
+    const { oldName, newName } = req.body || {};
+
+    if (!oldName || !newName) {
+      return reply.status(400).send({ error: 'oldName and newName are required' });
+    }
+
+    sessionManager.renameSpeaker(id, oldName, newName);
+    await renameSpeakerInSegments(id, oldName, newName);
+
+    return reply.send({ success: true, meetingId: id, oldName, newName });
   });
 }

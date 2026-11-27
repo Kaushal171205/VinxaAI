@@ -6,20 +6,24 @@ import { AudioChannel } from '@wrapup/shared';
 interface LevelMeterProps {
   channel: AudioChannel;
   label: string;
-  level: number; // 0 to 100
-  isActive: boolean;
+  level: number; // 0 to 100 or 0 to 1 float
+  isActive?: boolean;
   statusText?: string;
+  compact?: boolean;
 }
 
 export const LevelMeter: React.FC<LevelMeterProps> = ({
   channel,
   label,
   level,
-  isActive,
-  statusText
+  isActive = true,
+  statusText,
+  compact = false
 }) => {
   const isMic = channel === 'mic';
-  const clampedLevel = Math.max(0, Math.min(100, Math.round(level)));
+  // Normalize if level is 0-1 float
+  const normalizedLevel = level <= 1 && level > 0 ? level * 100 : level;
+  const clampedLevel = Math.max(0, Math.min(100, Math.round(normalizedLevel)));
 
   // Color gradient based on volume level
   const barColor =
@@ -29,7 +33,24 @@ export const LevelMeter: React.FC<LevelMeterProps> = ({
       ? 'bg-amber-400'
       : isMic
       ? 'bg-emerald-400'
-      : 'bg-indigo-400';
+      : 'bg-cyan-400';
+
+  if (compact) {
+    return (
+      <div className="flex flex-col space-y-1 min-w-[100px] select-none">
+        <div className="flex justify-between items-center text-[11px] leading-tight">
+          <span className="font-medium text-neutral-300 truncate">{label}</span>
+          <span className="font-mono text-[10px] text-neutral-400">{isActive ? `${clampedLevel}%` : 'off'}</span>
+        </div>
+        <div className="h-1.5 w-full bg-neutral-950 rounded-full overflow-hidden border border-neutral-800 p-[1px]">
+          <div
+            className={`h-full rounded-full transition-all duration-75 ${barColor}`}
+            style={{ width: `${isActive ? clampedLevel : 0}%` }}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">

@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { decodeFrame, ServerMessage } from '@wrapup/shared';
 import { config } from '../config.js';
 import { sessionManager } from './sessionManager.js';
+import { addMoment, renameSpeakerInSegments } from '../db/repos/index.js';
 
 interface StreamQuery {
   meetingId?: string;
@@ -99,14 +100,33 @@ export async function registerStreamHandler(fastify: FastifyInstance): Promise<v
       }
 
       // 4. Handle incoming audio frames and control messages
-      socket.on('message', (raw: Buffer | string) => {
+      socket.on('message', async (raw: Buffer | string) => {
         try {
           if (typeof raw === 'string') {
-            // Text JSON control message (e.g. 'start', 'stop', 'moment')
+            // Text JSON control message (e.g. 'start', 'stop', 'moment', 'rename_speaker')
             try {
               const msg = JSON.parse(raw);
               if (msg.type === 'stop') {
                 sessionManager.teardownSession(meetingId, 'client_stopped');
+              } else if (msg.type === 'moment') {
+                const atMs = typeof msg.atMs === 'number' ? msg.atMs : 0;
+                const label = typeof msg.label === 'string' && msg.label.trim() ? msg.label.trim() : 'Highlight';
+                const saved = await addMoment({ meetingId, atMs, label });
+                const serverMsg: ServerMessage = {
+                  type: 'moment',
+                  moment: {
+                    id: saved.id,
+                    atMs: saved.atMs,
+                    label: saved.label
+                  }
+                };
+                socket.send(JSON.stringify(serverMsg));
+              } else if (msg.type === 'rename_speaker') {
+                const { oldName, newName } = msg;
+                if (typeof oldName === 'string' && typeof newName === 'string' && oldName && newName) {
+                  sessionManager.renameSpeaker(meetingId, oldName, newName);
+                  await renameSpeakerInSegments(meetingId, oldName, newName);
+                }
               }
             } catch {
               // Ignore invalid text

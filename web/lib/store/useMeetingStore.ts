@@ -98,12 +98,18 @@ export const useMeetingStore = create<MeetingState>((set) => ({
     set({ latencyMs, latencyDetails }),
 
   setSpeakerOverride: (original, override) =>
-    set((state) => ({
-      speakerOverrides: {
-        ...state.speakerOverrides,
-        [original]: override
-      }
-    })),
+    set((state) => {
+      const updatedSegments = state.segments.map((seg) =>
+        seg.speaker === original ? { ...seg, speaker: override } : seg
+      );
+      return {
+        speakerOverrides: {
+          ...state.speakerOverrides,
+          [original]: override
+        },
+        segments: updatedSegments
+      };
+    }),
 
   setLevels: (channel, level) =>
     set((state) =>

@@ -46,6 +46,27 @@ export class SessionManager {
     return this.sessions.get(meetingId);
   }
 
+  renameSpeaker(meetingId: string, oldName: string, newName: string): void {
+    const session = this.sessions.get(meetingId);
+    if (!session) return;
+
+    if (session.userName === oldName) {
+      session.userName = newName;
+    }
+
+    for (const [key, val] of session.speakerMap.entries()) {
+      if (val === oldName) {
+        session.speakerMap.set(key, newName);
+      }
+    }
+
+    for (const seg of session.pendingSegments) {
+      if (seg.speaker === oldName) {
+        seg.speaker = newName;
+      }
+    }
+  }
+
   async createOrResumeSession(
     meetingId: string,
     socket: WebSocket,
