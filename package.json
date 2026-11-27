@@ -1,0 +1,15 @@
+{
+  "name": "wrapup-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -k -p \"[{name}]\" -n \"GATEWAY,WEB\" -c \"cyan,magenta\" \"pnpm --filter gateway dev\" \"pnpm --filter web dev\"",
+    "typecheck": "pnpm -r --stream typecheck",
+    "lint": "pnpm -r --stream lint",
+    "build": "pnpm -r --stream build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,7 @@
+packages:
+  - 'web'
+  - 'gateway'
+  - 'shared'
+
+allowBuilds:
+  esbuild: true

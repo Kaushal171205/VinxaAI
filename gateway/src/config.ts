@@ -1,0 +1,17 @@
+import dotenv from 'dotenv';
+import { z } from 'zod';
+
+dotenv.config();
+
+const ConfigSchema = z.object({
+  DATABASE_URL: z.string().default('postgresql://postgres:postgres@localhost:5432/wrapup'),
+  STT_PROVIDER: z.enum(['deepgram', 'azure', 'mock']).default('deepgram'),
+  DEEPGRAM_API_KEY: z.string().optional().default(''),
+  LLM_PROVIDER: z.enum(['openai', 'anthropic', 'gemini', 'groq', 'mock']).default('openai'),
+  LLM_API_KEY: z.string().optional().default(''),
+  GATEWAY_PORT: z.coerce.number().default(8080),
+  NEXT_PUBLIC_GATEWAY_WS_URL: z.string().default('ws://localhost:8080/ws'),
+  JWT_SECRET: z.string().default('wrapup_super_secret_jwt_signing_key_32chars_min')
+});
+
+export const config = ConfigSchema.parse(process.env);
