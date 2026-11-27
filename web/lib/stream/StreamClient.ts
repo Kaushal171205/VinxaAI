@@ -1,0 +1,258 @@
+import {
+  AudioChannel,
+  TranscriptEvent,
+  ServerMessage,
+  encodeFrame
+} from '@wrapup/shared';
+
+export type ConnectionState = 'connecting' | 'live' | 'reconnecting' | 'closed';
+
+export interface StreamClientCallbacks {
+  onTranscript?: (event: TranscriptEvent) => void;
+  onStatus?: (status: string, details?: unknown) => void;
+  onLatency?: (latencyMs: number, details?: unknown) => void;
+  onError?: (err: Error) => void;
+  onConnectionState?: (state: ConnectionState) => void;
+}
+
+interface BufferedAudioFrame {
+  channel: AudioChannel;
+  tMs: number;
+  pcm: ArrayBuffer;
+}
+
+export class StreamClient {
+  private ws: WebSocket | null = null;
+  private meetingId: string | null = null;
+  private streamToken: string | null = null;
+  private userName = 'You';
+  private language = 'en';
+
+  private callbacks: StreamClientCallbacks;
+  private connectionState: ConnectionState = 'closed';
+
+  // Ring buffer holding last ~10 seconds of audio frames (~200 frames @ 10fps per channel)
+  private readonly RING_BUFFER_MAX_SIZE = 200;
+  private ringBuffer: BufferedAudioFrame[] = [];
+
+  // Reconnection backoff: 500ms to 5000ms
+  private isExplicitlyClosed = false;
+  private reconnectAttempt = 0;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+
+  private isReadyForFrames = false;
+
+  constructor(callbacks: StreamClientCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  async connect(
+    meetingId: string,
+    streamToken: string,
+    options?: { userName?: string; language?: string }
+  ): Promise<void> {
+    this.meetingId = meetingId;
+    this.streamToken = streamToken;
+    this.userName = options?.userName || 'You';
+    this.language = options?.language || 'en';
+    this.isExplicitlyClosed = false;
+    this.reconnectAttempt = 0;
+
+    await this.initSocket();
+  }
+
+  private initSocket(): Promise<void> {
+    if (this.isExplicitlyClosed) return Promise.resolve();
+
+    this.clearReconnectTimer();
+    this.isReadyForFrames = false;
+
+    const nextState: ConnectionState =
+      this.reconnectAttempt > 0 ? 'reconnecting' : 'connecting';
+    this.setConnectionState(nextState);
+
+    const gatewayWsUrl =
+      process.env.NEXT_PUBLIC_GATEWAY_WS_URL || 'ws://localhost:8080/ws';
+    // Replace trailing /ws with /stream if needed
+    const baseStreamUrl = gatewayWsUrl.replace(/\/ws\/?$/, '/stream');
+    const wsUrl = `${baseStreamUrl}?meetingId=${encodeURIComponent(
+      this.meetingId!
+    )}&token=${encodeURIComponent(this.streamToken!)}`;
+
+    return new Promise((resolve) => {
+      try {
+        this.ws = new WebSocket(wsUrl);
+        this.ws.binaryType = 'arraybuffer';
+      } catch (err) {
+        this.handleSocketFailure(err instanceof Error ? err : new Error(String(err)));
+        resolve();
+        return;
+      }
+
+      this.ws.onopen = () => {
+        this.reconnectAttempt = 0;
+
+        // Send initial 'start' control message
+        const startMessage = {
+          type: 'start',
+          meetingId: this.meetingId,
+          userName: this.userName,
+          language: this.language
+        };
+        this.ws?.send(JSON.stringify(startMessage));
+      };
+
+      this.ws.onmessage = (event: MessageEvent) => {
+        try {
+          if (typeof event.data === 'string') {
+            const msg = JSON.parse(event.data) as ServerMessage;
+
+            if (msg.type === 'ready') {
+              this.isReadyForFrames = true;
+              this.setConnectionState('live');
+              this.replayBufferedFrames();
+              resolve();
+            } else if (msg.type === 'status') {
+              if (msg.status === 'resumed') {
+                this.isReadyForFrames = true;
+                this.setConnectionState('live');
+                this.replayBufferedFrames();
+                resolve();
+              }
+              this.callbacks.onStatus?.(msg.status, msg.details);
+            } else if (msg.type === 'transcript') {
+              this.callbacks.onTranscript?.(msg.event);
+            } else if (msg.type === 'latency') {
+              this.callbacks.onLatency?.(msg.latencyMs, msg);
+            } else if (msg.type === 'error') {
+              this.callbacks.onError?.(new Error(msg.message));
+            }
+          }
+        } catch (err) {
+          console.error('[StreamClient] Failed to parse server message:', err);
+        }
+      };
+
+      this.ws.onerror = (err) => {
+        const error = new Error('WebSocket connection error');
+        this.callbacks.onError?.(error);
+      };
+
+      this.ws.onclose = (event) => {
+        this.isReadyForFrames = false;
+        if (!this.isExplicitlyClosed) {
+          // Unexpected disconnect: trigger exponential backoff reconnection
+          this.handleSocketFailure(
+            new Error(`Socket closed unexpectedly (code: ${event.code})`)
+          );
+        } else {
+          this.setConnectionState('closed');
+        }
+        resolve();
+      };
+    });
+  }
+
+  private handleSocketFailure(err: Error): void {
+    if (this.isExplicitlyClosed) return;
+
+    this.callbacks.onError?.(err);
+    this.setConnectionState('reconnecting');
+
+    // Exponential backoff: 500ms up to 5000ms max
+    const delay = Math.min(500 * Math.pow(1.5, this.reconnectAttempt), 5000);
+    this.reconnectAttempt++;
+
+    this.reconnectTimer = setTimeout(() => {
+      this.initSocket().catch(() => {});
+    }, delay);
+  }
+
+  /**
+   * Forwards an audio frame from the AudioPipeline.
+   * Maintains a ring buffer of the last ~10s of audio and transmits to gateway.
+   */
+  sendFrame(channel: AudioChannel, tMs: number, pcm: ArrayBuffer): void {
+    // 1. Maintain in ring buffer
+    this.ringBuffer.push({ channel, tMs, pcm: pcm.slice(0) });
+    if (this.ringBuffer.length > this.RING_BUFFER_MAX_SIZE) {
+      this.ringBuffer.shift(); // Drop oldest frame
+    }
+
+    // 2. If socket is open and ready, transmit binary frame
+    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.isReadyForFrames) {
+      const binaryFrame = encodeFrame(channel, tMs, pcm);
+      this.ws.send(binaryFrame);
+    }
+  }
+
+  /**
+   * Replays buffered frames on reconnection before switching back to live stream.
+   */
+  private replayBufferedFrames(): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.isReadyForFrames) {
+      return;
+    }
+
+    if (this.ringBuffer.length > 0) {
+      console.log(`[StreamClient] Replaying ${this.ringBuffer.length} buffered frames after reconnect.`);
+      for (const item of this.ringBuffer) {
+        const binaryFrame = encodeFrame(item.channel, item.tMs, item.pcm);
+        this.ws.send(binaryFrame);
+      }
+    }
+  }
+
+  /**
+   * Sends a live bookmark/moment
+   */
+  sendMoment(atMs: number, label: string): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(
+        JSON.stringify({
+          type: 'moment',
+          atMs,
+          label
+        })
+      );
+    }
+  }
+
+  /**
+   * Closes the stream cleanly.
+   */
+  async stop(): Promise<void> {
+    this.isExplicitlyClosed = true;
+    this.clearReconnectTimer();
+
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({ type: 'stop' }));
+        this.ws.close(1000, 'Client closed stream');
+      } catch {
+        // Ignore
+      }
+    }
+    this.ws = null;
+    this.ringBuffer = [];
+    this.setConnectionState('closed');
+  }
+
+  private setConnectionState(state: ConnectionState): void {
+    if (this.connectionState !== state) {
+      this.connectionState = state;
+      this.callbacks.onConnectionState?.(state);
+    }
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  getConnectionState(): ConnectionState {
+    return this.connectionState;
+  }
+}

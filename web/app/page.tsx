@@ -5,7 +5,7 @@ export default function HomePage() {
     <main className="min-h-screen flex flex-col items-center justify-center p-8 bg-slate-900 text-white">
       <div className="max-w-xl text-center space-y-6">
         <div className="inline-block px-3 py-1 rounded-full text-xs font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-          Phase 0: Scaffold & De-risking Spikes
+          Phase 2B: Live Gateway Streaming
         </div>
         <h1 className="text-4xl font-extrabold tracking-tight sm:text-5xl">
           Wrap<span className="text-indigo-400">Up</span>
@@ -16,16 +16,16 @@ export default function HomePage() {
 
         <div className="pt-4 flex flex-col sm:flex-row justify-center gap-4">
           <Link
-            href="/record-test"
-            className="px-6 py-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition shadow-lg shadow-indigo-500/25 text-center"
+            href="/record"
+            className="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition shadow-lg shadow-indigo-600/30 text-center text-base"
           >
-            Phase 1: Dual Audio Capture Engine (/record-test) →
+            Start Meeting Recording (/record) →
           </Link>
           <Link
-            href="/spike"
-            className="px-6 py-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition text-center"
+            href="/record-test"
+            className="px-6 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition text-center"
           >
-            Phase 0: De-risking Spikes (/spike)
+            Hardware Testbed (/record-test)
           </Link>
         </div>
       </div>

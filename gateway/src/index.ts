@@ -1,5 +1,6 @@
 import Fastify from 'fastify';
 import fastifyWebsocket from '@fastify/websocket';
+import cors from '@fastify/cors';
 import { config } from './config.js';
 import { registerMeetingRoutes } from './routes/meetings.js';
 import { registerStreamHandler } from './ws/streamHandler.js';
@@ -12,6 +13,12 @@ const server = Fastify({
 
 async function main() {
   try {
+    // Register CORS to allow browser requests from Next.js web client
+    await server.register(cors, {
+      origin: true,
+      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS']
+    });
+
     // Register WebSocket plugin
     await server.register(fastifyWebsocket);
 

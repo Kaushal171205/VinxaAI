@@ -17,6 +17,7 @@
     "spike:llm": "tsx scripts/llm-spike.ts"
   },
   "dependencies": {
+    "@fastify/cors": "^11.4.3",
     "@fastify/websocket": "^10.0.1",
     "@wrapup/shared": "workspace:*",
     "dotenv": "^16.4.7",
