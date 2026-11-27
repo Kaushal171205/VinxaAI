@@ -1,25 +1,28 @@
 import { z } from 'zod';
 
 /**
- * Core LLM Output Schema: Summary, Decisions, and Action Items.
- * Non-negotiable rule: LLM output is ALWAYS validated against this schema.
- */
-export const MeetingSummarySchema = z.object({
-  summary: z.string().min(1, 'Summary cannot be empty'),
-  decisions: z.array(z.string()).default([]),
-  actionItems: z.array(z.string()).default([])
-});
-
-export type MeetingSummary = z.infer<typeof MeetingSummarySchema>;
-
-/**
  * Audio channels captured by WrapUp
  */
 export const AudioChannelSchema = z.enum(['mic', 'tab']);
 export type AudioChannel = z.infer<typeof AudioChannelSchema>;
 
 /**
- * Transcript Segment (interim or final)
+ * Transcript Event schema + type
+ */
+export const TranscriptEventSchema = z.object({
+  id: z.string(),
+  speaker: z.string().default('Speaker'),
+  channel: AudioChannelSchema,
+  startMs: z.number().int().nonnegative(),
+  endMs: z.number().int().nonnegative().optional(),
+  text: z.string(),
+  isFinal: z.boolean()
+});
+
+export type TranscriptEvent = z.infer<typeof TranscriptEventSchema>;
+
+/**
+ * Legacy alias for Phase 0 compatibility
  */
 export const TranscriptSegmentSchema = z.object({
   id: z.string(),
@@ -35,36 +38,137 @@ export const TranscriptSegmentSchema = z.object({
 export type TranscriptSegment = z.infer<typeof TranscriptSegmentSchema>;
 
 /**
- * Client-to-Gateway WebSocket Message Schemas
+ * Live Highlight / Bookmarked Moment
  */
-export const ClientInitMessageSchema = z.object({
-  type: z.literal('init_session'),
-  sessionId: z.string()
+export const MomentSchema = z.object({
+  id: z.string(),
+  atMs: z.number().int().nonnegative(),
+  label: z.string().min(1, 'Label cannot be empty')
+});
+
+export type Moment = z.infer<typeof MomentSchema>;
+
+/**
+ * Extracted Decision
+ */
+export const DecisionSchema = z.object({
+  text: z.string().min(1, 'Decision text cannot be empty'),
+  atMs: z.number().int().nonnegative(),
+  quote: z.string().default('')
+});
+
+export type Decision = z.infer<typeof DecisionSchema>;
+
+/**
+ * Extracted Action Item
+ */
+export const ActionItemSchema = z.object({
+  task: z.string().min(1, 'Task description cannot be empty'),
+  owner: z.string().nullable().default(null),
+  due: z.string().nullable().default(null),
+  atMs: z.number().int().nonnegative(),
+  quote: z.string().default('')
+});
+
+export type ActionItem = z.infer<typeof ActionItemSchema>;
+
+/**
+ * Full Meeting Notes generated on Stop
+ */
+export const NotesSchema = z.object({
+  title: z.string().default('Meeting Notes'),
+  summary: z.string().min(1, 'Summary cannot be empty'),
+  keyPoints: z.array(z.string()).default([]),
+  decisions: z.array(DecisionSchema).default([]),
+  actionItems: z.array(ActionItemSchema).default([]),
+  openQuestions: z.array(z.string()).default([])
+});
+
+export type Notes = z.infer<typeof NotesSchema>;
+
+/**
+ * Meeting Summary Schema (for simple summary models & backward compatibility)
+ */
+export const MeetingSummarySchema = z.object({
+  summary: z.string().min(1, 'Summary cannot be empty'),
+  decisions: z.union([z.array(z.string()), z.array(DecisionSchema)]).default([]),
+  actionItems: z.union([z.array(z.string()), z.array(ActionItemSchema)]).default([])
+});
+
+export type MeetingSummary = z.infer<typeof MeetingSummarySchema>;
+
+// ==========================================
+// WebSocket Message Protocol
+// ==========================================
+
+/**
+ * Client -> Server Messages
+ * ('start', 'audio' frame handled as binary, 'moment', 'stop')
+ */
+
+export const ClientStartMessageSchema = z.object({
+  type: z.literal('start'),
+  meetingId: z.string().uuid().optional(),
+  title: z.string().optional(),
+  language: z.string().default('en'),
+  ownerTokenHash: z.string().optional()
+});
+
+export const ClientAudioControlMessageSchema = z.object({
+  type: z.literal('audio'),
+  channel: AudioChannelSchema,
+  sampleRate: z.number().default(16000)
+});
+
+export const ClientMomentMessageSchema = z.object({
+  type: z.literal('moment'),
+  atMs: z.number().int().nonnegative(),
+  label: z.string().min(1)
 });
 
 export const ClientStopMessageSchema = z.object({
-  type: z.literal('stop_session'),
-  sessionId: z.string()
+  type: z.literal('stop')
 });
 
 export const ClientMessageSchema = z.discriminatedUnion('type', [
-  ClientInitMessageSchema,
+  ClientStartMessageSchema,
+  ClientAudioControlMessageSchema,
+  ClientMomentMessageSchema,
   ClientStopMessageSchema
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 
 /**
- * Gateway-to-Client WebSocket Message Schemas
+ * Server -> Client Messages
+ * ('ready', 'transcript', 'status', 'latency', 'notes_ready', 'error')
  */
-export const ServerTranscriptMessageSchema = z.object({
-  type: z.literal('transcript'),
-  segment: TranscriptSegmentSchema
+
+export const ServerReadyMessageSchema = z.object({
+  type: z.literal('ready'),
+  meetingId: z.string()
 });
 
-export const ServerSummaryMessageSchema = z.object({
-  type: z.literal('summary'),
-  data: MeetingSummarySchema
+export const ServerTranscriptMessageSchema = z.object({
+  type: z.literal('transcript'),
+  event: TranscriptEventSchema
+});
+
+export const ServerStatusMessageSchema = z.object({
+  type: z.literal('status'),
+  status: z.string(),
+  details: z.record(z.unknown()).optional()
+});
+
+export const ServerLatencyMessageSchema = z.object({
+  type: z.literal('latency'),
+  latencyMs: z.number().nonnegative(),
+  channel: AudioChannelSchema.optional()
+});
+
+export const ServerNotesReadyMessageSchema = z.object({
+  type: z.literal('notes_ready'),
+  notes: NotesSchema
 });
 
 export const ServerErrorMessageSchema = z.object({
@@ -74,16 +178,16 @@ export const ServerErrorMessageSchema = z.object({
 });
 
 export const ServerMessageSchema = z.discriminatedUnion('type', [
+  ServerReadyMessageSchema,
   ServerTranscriptMessageSchema,
-  ServerSummaryMessageSchema,
+  ServerStatusMessageSchema,
+  ServerLatencyMessageSchema,
+  ServerNotesReadyMessageSchema,
   ServerErrorMessageSchema
 ]);
 
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;
 
-/**
- * Spike verification statuses
- */
 export interface SpikeChecklistItem {
   name: string;
   testedOn: string;
