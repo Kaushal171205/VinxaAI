@@ -46,8 +46,13 @@ export class DeepgramSttSession implements SttSession {
       punctuate: 'true',
       diarize: this.opts.diarize ? 'true' : 'false',
       endpointing: '300',
-      utterance_end_ms: '1000'
+      utterance_end_ms: '1500'
     });
+
+    // nova-3 diarization: include word-level timestamps (required for speaker grouping)
+    if (this.opts.diarize) {
+      params.set('words', 'true');
+    }
 
     if (this.opts.language) {
       params.set('language', this.opts.language);

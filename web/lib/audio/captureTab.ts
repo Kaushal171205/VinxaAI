@@ -57,5 +57,12 @@ export async function captureTab(options?: CaptureTabOptions): Promise<CaptureTa
     }, { once: true });
   }
 
-  return { stream, audioTrack };
+  // Build a clean MediaStream containing ONLY the live audio track.
+  // The original `stream` still has stopped video tracks; some browsers mark
+  // a MediaStream "inactive" when any track type ends, causing
+  // createMediaStreamSource to receive silence. A fresh stream with only the
+  // active audio track prevents this reliably.
+  const cleanStream = new MediaStream([audioTrack]);
+
+  return { stream: cleanStream, audioTrack };
 }

@@ -10,7 +10,7 @@ interface StreamQuery {
   token?: string;
 }
 
-// IP-based connection rate limiter (max 20 handshakes/minute)
+// IP-based connection rate limiter (max 25 handshakes/minute)
 const ipHandshakeMap = new Map<string, number[]>();
 function checkRateLimit(ip: string): boolean {
   const now = Date.now();
@@ -83,7 +83,10 @@ export async function registerStreamHandler(fastify: FastifyInstance): Promise<v
         return;
       }
 
-      // 3. Create or Resume Active Session (with 60-second reconnection support)
+      // 3. Create or Resume Active Session (with 60-second reconnection support).
+      // userName/language come from the 'start' control message that the client sends
+      // right after the WS opens.  We create the session with defaults here and then
+      // patch it in the 'start' handler below so the mic speaker label is correct.
       let session: Awaited<ReturnType<typeof sessionManager.createOrResumeSession>>;
       try {
         session = await sessionManager.createOrResumeSession(meetingId, socket);
@@ -103,14 +106,39 @@ export async function registerStreamHandler(fastify: FastifyInstance): Promise<v
       socket.on('message', async (raw: Buffer | string) => {
         try {
           if (typeof raw === 'string') {
-            // Text JSON control message (e.g. 'start', 'stop', 'moment', 'rename_speaker')
+            // ── Text / JSON control messages ────────────────────────────────────
             try {
               const msg = JSON.parse(raw);
-              if (msg.type === 'stop') {
+
+              if (msg.type === 'start') {
+                // Client sends this immediately after the WS handshake completes,
+                // carrying the user's chosen name and meeting language.
+                const startUserName =
+                  typeof msg.userName === 'string' && msg.userName.trim()
+                    ? msg.userName.trim()
+                    : session.userName;
+                const startLanguage =
+                  typeof msg.language === 'string' && msg.language.trim()
+                    ? msg.language.trim()
+                    : session.language;
+
+                session.userName = startUserName;
+                session.language = startLanguage;
+                // Propagate into the Timeline so mic segments get the right label.
+                session.timeline.userName = startUserName;
+
+                fastify.log.info(
+                  { meetingId, userName: startUserName, language: startLanguage },
+                  '[Stream] start message applied to session'
+                );
+              } else if (msg.type === 'stop') {
                 sessionManager.teardownSession(meetingId, 'client_stopped');
               } else if (msg.type === 'moment') {
                 const atMs = typeof msg.atMs === 'number' ? msg.atMs : 0;
-                const label = typeof msg.label === 'string' && msg.label.trim() ? msg.label.trim() : 'Highlight';
+                const label =
+                  typeof msg.label === 'string' && msg.label.trim()
+                    ? msg.label.trim()
+                    : 'Highlight';
                 const saved = await addMoment({ meetingId, atMs, label });
                 const serverMsg: ServerMessage = {
                   type: 'moment',
@@ -123,21 +151,27 @@ export async function registerStreamHandler(fastify: FastifyInstance): Promise<v
                 socket.send(JSON.stringify(serverMsg));
               } else if (msg.type === 'rename_speaker') {
                 const { oldName, newName } = msg;
-                if (typeof oldName === 'string' && typeof newName === 'string' && oldName && newName) {
+                if (
+                  typeof oldName === 'string' &&
+                  typeof newName === 'string' &&
+                  oldName &&
+                  newName
+                ) {
                   sessionManager.renameSpeaker(meetingId, oldName, newName);
                   await renameSpeakerInSegments(meetingId, oldName, newName);
                 }
               }
             } catch {
-              // Ignore invalid text
+              // Ignore invalid / non-JSON text messages
             }
             return;
           }
 
-          // Binary audio frame: [1B channel][4B uint32 LE tMs][PCM16 bytes]
-          // Backpressure safety check: cap buffered bytes
+          // ── Binary audio frame: [1B channel][4B uint32 LE tMs][PCM16 bytes] ──
+
+          // Backpressure safety: drop oldest audio on buffer overflow
           if (session.bufferedBytes > session.maxBufferedBytes) {
-            fastify.log.warn({ meetingId }, 'Socket buffer overflow; dropping oldest audio chunk');
+            fastify.log.warn({ meetingId }, 'Socket buffer overflow; dropping audio chunk');
             const warn: ServerMessage = {
               type: 'status',
               status: 'warning',
@@ -147,27 +181,33 @@ export async function registerStreamHandler(fastify: FastifyInstance): Promise<v
             return;
           }
 
-          // Guard against malformed or fuzzed bytes without crashing
+          // Guard against malformed / fuzz frames
           if (raw.byteLength < 5) {
-            return; // Ignore sub-header packets
+            return;
           }
 
           const decoded = decodeFrame(raw);
 
-          // Route PCM to the correct STT session
+          // Normalise to Node.js Buffer for downstream STT adapters
           const pcmBuffer = Buffer.isBuffer(decoded.pcm)
             ? decoded.pcm
             : decoded.pcm instanceof ArrayBuffer
             ? Buffer.from(decoded.pcm)
             : Buffer.from(decoded.pcm.buffer, decoded.pcm.byteOffset, decoded.pcm.byteLength);
 
+          // Route PCM to the correct STT session channel
           if (decoded.channel === 'mic') {
             session.micSession.sendAudio(pcmBuffer);
           } else {
+            // tab channel – routed to the diarization-enabled STT session
+            fastify.log.trace(
+              { meetingId, bytes: pcmBuffer.byteLength },
+              '[Stream] tab audio frame → tabSession'
+            );
             session.tabSession.sendAudio(pcmBuffer);
           }
         } catch (err) {
-          // Never crash the server on malformed frames (fuzzing safety)
+          // Never crash the server on malformed frames
           fastify.log.debug({ err: (err as Error).message }, 'Malformed audio frame received');
         }
       });
