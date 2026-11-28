@@ -8,6 +8,7 @@ import {
   updateMeetingStatus,
   addMoment,
   listMoments,
+  listSegments,
   renameSpeakerInSegments
 } from '../db/repos/index.js';
 import { sessionManager } from '../ws/sessionManager.js';
@@ -114,22 +115,60 @@ export async function registerMeetingRoutes(fastify: FastifyInstance): Promise<v
 
   /**
    * PATCH /meetings/:id/speakers
-   * Updates speaker label across existing segments and live session
+   * Updates speaker label across existing segments and live session.
+   * Accepts { from, to } or { oldName, newName }.
    */
   fastify.patch<{
     Params: { id: string };
-    Body: { oldName: string; newName: string };
+    Body: { from?: string; to?: string; oldName?: string; newName?: string };
   }>('/meetings/:id/speakers', async (req, reply) => {
     const { id } = req.params;
-    const { oldName, newName } = req.body || {};
+    const body = req.body || {};
+    const from = body.from || body.oldName;
+    const to = body.to || body.newName;
 
-    if (!oldName || !newName) {
-      return reply.status(400).send({ error: 'oldName and newName are required' });
+    if (!from || !to) {
+      return reply.status(400).send({ error: 'from and to speaker names are required' });
     }
 
-    sessionManager.renameSpeaker(id, oldName, newName);
-    await renameSpeakerInSegments(id, oldName, newName);
+    sessionManager.renameSpeaker(id, from, to);
+    try {
+      await renameSpeakerInSegments(id, from, to);
+    } catch (err) {
+      fastify.log.warn({ err }, 'Database offline or rename segments failed');
+    }
 
-    return reply.send({ success: true, meetingId: id, oldName, newName });
+    return reply.send({ success: true, meetingId: id, from, to, oldName: from, newName: to });
+  });
+
+  /**
+   * GET /meetings/:id/timeline.txt
+   * Plain-text transcript debugging endpoint: [mm:ss] Speaker: text
+   */
+  fastify.get<{ Params: { id: string } }>('/meetings/:id/timeline.txt', async (req, reply) => {
+    const { id } = req.params;
+
+    // Check active session timeline first if recording live
+    const activeSession = sessionManager.getSession(id);
+    if (activeSession) {
+      const text = activeSession.timeline.toPlainText();
+      return reply.type('text/plain; charset=utf-8').send(text);
+    }
+
+    // Otherwise fetch persisted segments from database
+    try {
+      const dbSegments = await listSegments(id);
+      const lines = dbSegments.map((seg) => {
+        const totalSec = Math.floor(seg.startMs / 1000);
+        const mins = Math.floor(totalSec / 60);
+        const secs = totalSec % 60;
+        const timeStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+        return `[${timeStr}] ${seg.speaker}: ${seg.text}`;
+      });
+      return reply.type('text/plain; charset=utf-8').send(lines.join('\n'));
+    } catch (err) {
+      fastify.log.warn({ err }, 'Failed to list segments from DB for timeline.txt');
+      return reply.type('text/plain; charset=utf-8').send('');
+    }
   });
 }

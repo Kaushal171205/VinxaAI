@@ -17,7 +17,9 @@ const ConfigSchema = z.object({
   LLM_API_KEY: z.string().optional().default(''),
   GATEWAY_PORT: z.coerce.number().default(8080),
   NEXT_PUBLIC_GATEWAY_WS_URL: z.string().default('ws://localhost:8080/ws'),
-  JWT_SECRET: z.string().default('wrapup_super_secret_jwt_signing_key_32chars_min')
+  JWT_SECRET: z.string().default('wrapup_super_secret_jwt_signing_key_32chars_min'),
+  ECHO_OVERLAP_THRESHOLD: z.coerce.number().default(0.7),
+  ECHO_WINDOW_MS: z.coerce.number().default(1500)
 });
 
 export const config = ConfigSchema.parse(process.env);

@@ -4,6 +4,7 @@ import { AudioChannel, TranscriptEvent, ServerMessage } from '@wrapup/shared';
 import { SttSession, createSttProvider } from '../stt/index.js';
 import { appendSegment, updateMeetingStatus } from '../db/repos/index.js';
 import { config } from '../config.js';
+import { Timeline } from '../timeline/index.js';
 
 export interface ActiveSession {
   meetingId: string;
@@ -18,6 +19,7 @@ export interface ActiveSession {
   disconnectTimer: NodeJS.Timeout | null;
   maxDurationTimer: NodeJS.Timeout | null;
 
+  timeline: Timeline;
   speakerMap: Map<number, string>;
   pendingSegments: Array<{
     meetingId: string;
@@ -53,6 +55,8 @@ export class SessionManager {
     if (session.userName === oldName) {
       session.userName = newName;
     }
+
+    session.timeline.renameSpeaker(oldName, newName);
 
     for (const [key, val] of session.speakerMap.entries()) {
       if (val === oldName) {
@@ -123,6 +127,12 @@ export class SessionManager {
       socket,
       disconnectTimer: null,
       maxDurationTimer: null,
+      timeline: new Timeline({
+        meetingId,
+        userName,
+        threshold: config.ECHO_OVERLAP_THRESHOLD,
+        windowMs: config.ECHO_WINDOW_MS
+      }),
       speakerMap: new Map(),
       pendingSegments: [],
       flushTimer: null,
@@ -169,27 +179,29 @@ export class SessionManager {
       const lagMs = Math.max(0, elapsedWallClock - r.endMs);
       session.latencyHistory.push(lagMs);
 
-      // Stable speaker mapping
-      let speaker: string;
-      if (channel === 'mic') {
-        speaker = session.userName || 'You';
-      } else {
-        const spkId = r.speakerId ?? 0;
-        if (!session.speakerMap.has(spkId)) {
-          session.speakerMap.set(spkId, `Speaker ${session.speakerMap.size + 1}`);
-        }
-        speaker = session.speakerMap.get(spkId)!;
-      }
-
-      const event: TranscriptEvent = {
-        id: crypto.randomUUID(),
+      // Add result into Timeline (handles stable speaker mapping, echo guard, order)
+      const res = session.timeline.addResult({
         channel,
-        speaker,
+        text: r.text,
         startMs: r.startMs,
         endMs: r.endMs,
-        text: r.text,
-        isFinal: r.isFinal
-      };
+        isFinal: r.isFinal,
+        speakerId: r.speakerId
+      });
+
+      if (!res.accepted) {
+        if (res.echoSuppressed && session.socket && session.socket.readyState === WebSocket.OPEN) {
+          this.sendToSocket(session.socket, {
+            type: 'status',
+            status: 'echo_suppressed',
+            details: { text: r.text, startMs: r.startMs }
+          });
+        }
+        return;
+      }
+
+      const segment = res.segment!;
+      const event: TranscriptEvent = session.timeline.toTranscriptEvent(segment);
 
       // Push real-time transcript to client
       if (session.socket && session.socket.readyState === WebSocket.OPEN) {
@@ -200,14 +212,14 @@ export class SessionManager {
       }
 
       // Persist final segments to DB
-      if (r.isFinal) {
+      if (segment.isFinal) {
         session.pendingSegments.push({
           meetingId: session.meetingId,
-          speaker,
-          channel,
-          startMs: r.startMs,
-          endMs: r.endMs,
-          text: r.text
+          speaker: segment.speaker,
+          channel: segment.channel,
+          startMs: segment.startMs,
+          endMs: segment.endMs,
+          text: segment.text
         });
 
         // Flush immediately if batch is getting large

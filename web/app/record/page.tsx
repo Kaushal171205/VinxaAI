@@ -254,7 +254,7 @@ export default function RecordPage() {
       fetch(`${gatewayUrl}/meetings/${store.meetingId}/speakers`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ oldName, newName })
+        body: JSON.stringify({ from: oldName, to: newName, oldName, newName })
       }).catch((err) => console.warn('Failed to persist speaker rename:', err));
     }
   };

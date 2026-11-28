@@ -11,6 +11,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
+    "test": "tsx --test src/**/*.test.ts",
     "test:db": "tsx scripts/test-db.ts",
     "client:fake": "tsx scripts/fake-client.ts",
     "spike:stt": "tsx scripts/stt-spike.ts",
