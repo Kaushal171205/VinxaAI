@@ -21,6 +21,7 @@ export interface MeetingState {
 
   micLevel: number;
   tabLevel: number;
+  isMicMuted: boolean;
 
   // Actions
   setMeetingMetadata: (data: {
@@ -37,6 +38,8 @@ export interface MeetingState {
   setLatency: (latencyMs: number, details?: { p50?: number; p95?: number }) => void;
   setSpeakerOverride: (original: string, override: string) => void;
   setLevels: (channel: AudioChannel, level: number) => void;
+  setMicMuted: (isMuted: boolean) => void;
+  toggleMicMuted: () => void;
   reset: () => void;
 }
 
@@ -59,6 +62,7 @@ export const useMeetingStore = create<MeetingState>((set) => ({
 
   micLevel: 0,
   tabLevel: 0,
+  isMicMuted: false,
 
   setMeetingMetadata: (data) =>
     set({
@@ -116,6 +120,10 @@ export const useMeetingStore = create<MeetingState>((set) => ({
       channel === 'mic' ? { micLevel: level } : { tabLevel: level }
     ),
 
+  setMicMuted: (isMicMuted) => set({ isMicMuted }),
+
+  toggleMicMuted: () => set((state) => ({ isMicMuted: !state.isMicMuted })),
+
   reset: () =>
     set({
       meetingId: null,
@@ -130,6 +138,7 @@ export const useMeetingStore = create<MeetingState>((set) => ({
       latencyMs: 0,
       latencyDetails: undefined,
       micLevel: 0,
-      tabLevel: 0
+      tabLevel: 0,
+      isMicMuted: false
     })
 }));

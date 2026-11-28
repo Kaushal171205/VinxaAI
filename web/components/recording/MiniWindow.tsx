@@ -8,6 +8,8 @@ interface MiniWindowProps {
   recordingTimeMs: number;
   segments: TranscriptEvent[];
   speakerOverrides: Record<string, string>;
+  isMicMuted?: boolean;
+  onToggleMicMute?: () => void;
   onHighlight: () => void;
   onStop: () => void;
   isOpen: boolean;
@@ -18,6 +20,8 @@ export function MiniWindow({
   recordingTimeMs,
   segments,
   speakerOverrides,
+  isMicMuted = false,
+  onToggleMicMute,
   onHighlight,
   onStop,
   isOpen,
@@ -191,8 +195,22 @@ export function MiniWindow({
         )}
       </div>
 
-      {/* Mini Controls: Highlight & Stop */}
+      {/* Mini Controls: Mute, Highlight & Stop */}
       <div className="flex items-center space-x-2 pt-2 border-t border-neutral-800">
+        {onToggleMicMute && (
+          <button
+            onClick={onToggleMicMute}
+            className={`py-1.5 px-2.5 rounded text-xs font-bold flex items-center justify-center space-x-1 border transition-colors ${
+              isMicMuted
+                ? 'bg-rose-500/30 hover:bg-rose-500/40 text-rose-200 border-rose-500'
+                : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border-neutral-700'
+            }`}
+            title="Toggle Mic Mute"
+          >
+            <span>{isMicMuted ? '🔇' : '🎙️'}</span>
+            <span>{isMicMuted ? 'Muted' : 'Mic'}</span>
+          </button>
+        )}
         <button
           onClick={onHighlight}
           className="flex-1 py-1.5 px-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/50 rounded text-xs font-bold flex items-center justify-center space-x-1"

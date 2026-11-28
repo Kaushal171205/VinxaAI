@@ -8,6 +8,7 @@ interface LevelMeterProps {
   label: string;
   level: number; // 0 to 100 or 0 to 1 float
   isActive?: boolean;
+  isMuted?: boolean;
   statusText?: string;
   compact?: boolean;
 }
@@ -17,35 +18,39 @@ export const LevelMeter: React.FC<LevelMeterProps> = ({
   label,
   level,
   isActive = true,
+  isMuted = false,
   statusText,
   compact = false
 }) => {
   const isMic = channel === 'mic';
   // Normalize if level is 0-1 float
   const normalizedLevel = level <= 1 && level > 0 ? level * 100 : level;
-  const clampedLevel = Math.max(0, Math.min(100, Math.round(normalizedLevel)));
+  const clampedLevel = isMuted ? 0 : Math.max(0, Math.min(100, Math.round(normalizedLevel)));
 
   // Color gradient based on volume level
-  const barColor =
-    clampedLevel > 80
-      ? 'bg-rose-500'
-      : clampedLevel > 50
-      ? 'bg-amber-400'
-      : isMic
-      ? 'bg-emerald-400'
-      : 'bg-cyan-400';
+  const barColor = isMuted
+    ? 'bg-rose-500/40'
+    : clampedLevel > 80
+    ? 'bg-rose-500'
+    : clampedLevel > 50
+    ? 'bg-amber-400'
+    : isMic
+    ? 'bg-emerald-400'
+    : 'bg-cyan-400';
 
   if (compact) {
     return (
       <div className="flex flex-col space-y-1 min-w-[100px] select-none">
         <div className="flex justify-between items-center text-[11px] leading-tight">
           <span className="font-medium text-neutral-300 truncate">{label}</span>
-          <span className="font-mono text-[10px] text-neutral-400">{isActive ? `${clampedLevel}%` : 'off'}</span>
+          <span className={`font-mono text-[10px] ${isMuted ? 'text-rose-400 font-bold' : 'text-neutral-400'}`}>
+            {isMuted ? 'MUTED' : isActive ? `${clampedLevel}%` : 'off'}
+          </span>
         </div>
         <div className="h-1.5 w-full bg-neutral-950 rounded-full overflow-hidden border border-neutral-800 p-[1px]">
           <div
             className={`h-full rounded-full transition-all duration-75 ${barColor}`}
-            style={{ width: `${isActive ? clampedLevel : 0}%` }}
+            style={{ width: `${!isMuted && isActive ? clampedLevel : 0}%` }}
           />
         </div>
       </div>

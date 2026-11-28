@@ -56,6 +56,13 @@ export function PreflightModal({ isOpen, onProceed, onClose }: PreflightModalPro
       tabAnalyser.fftSize = 256;
       tabSource.connect(tabAnalyser);
 
+      // Force Web Audio pull graph with zero-gain destination node
+      const silentGain = audioCtx.createGain();
+      silentGain.gain.value = 0;
+      micAnalyser.connect(silentGain);
+      tabAnalyser.connect(silentGain);
+      silentGain.connect(audioCtx.destination);
+
       const micData = new Float32Array(micAnalyser.fftSize);
       const tabData = new Float32Array(tabAnalyser.fftSize);
 

@@ -11,6 +11,8 @@ interface TopBarProps {
   latencyMs: number;
   micLevel: number;
   tabLevel: number;
+  isMicMuted?: boolean;
+  onToggleMicMute?: () => void;
   onHighlight: () => void;
   onPopOut: () => void;
   onStop: () => void;
@@ -23,6 +25,8 @@ export function TopBar({
   latencyMs,
   micLevel,
   tabLevel,
+  isMicMuted = false,
+  onToggleMicMute,
   onHighlight,
   onPopOut,
   onStop
@@ -106,13 +110,35 @@ export function TopBar({
         </div>
 
         {/* Right: Audio Level Meters & Action Controls */}
-        <div className="flex items-center space-x-3 md:space-x-5">
+        <div className="flex items-center space-x-3 md:space-x-4">
           {/* Dual Audio Level Meters */}
-          <div className="hidden md:flex items-center space-x-4 bg-neutral-900/90 border border-neutral-800 px-3.5 py-1.5 rounded-lg shadow-inner">
-            <LevelMeter channel="mic" level={micLevel} label="Your mic" compact={true} isActive={true} />
+          <div className="hidden md:flex items-center space-x-3 bg-neutral-900/90 border border-neutral-800 px-3.5 py-1.5 rounded-lg shadow-inner">
+            <LevelMeter channel="mic" level={micLevel} label="Your mic" compact={true} isActive={true} isMuted={isMicMuted} />
             <div className="h-6 w-px bg-neutral-800" />
             <LevelMeter channel="tab" level={tabLevel} label="Meeting audio" compact={true} isActive={true} />
           </div>
+
+          {/* Mic Mute / Unmute Toggle Button */}
+          {onToggleMicMute && (
+            <button
+              onClick={onToggleMicMute}
+              type="button"
+              className={`flex items-center space-x-1.5 px-3 py-2 text-xs md:text-sm font-semibold rounded-lg border transition-all shadow-sm active:scale-95 ${
+                isMicMuted
+                  ? 'bg-rose-500/20 text-rose-300 border-rose-500/60 hover:bg-rose-500/30 ring-1 ring-rose-500/50'
+                  : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/20'
+              }`}
+              title={isMicMuted ? 'Unmute microphone (Press M)' : 'Mute microphone (Press M)'}
+            >
+              <span>{isMicMuted ? '🔇' : '🎙️'}</span>
+              <span className="hidden sm:inline">{isMicMuted ? 'Mic Muted' : 'Mic Live'}</span>
+              <kbd className={`hidden md:inline-block font-mono text-[10px] px-1 py-0.5 rounded border ${
+                isMicMuted ? 'bg-rose-950/60 border-rose-500/40 text-rose-200' : 'bg-neutral-900 border-emerald-500/30 text-emerald-200'
+              }`}>
+                M
+              </kbd>
+            </button>
+          )}
 
           {/* Pop out Mini Window button */}
           <button

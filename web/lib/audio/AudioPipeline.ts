@@ -21,6 +21,7 @@ export class AudioPipeline {
   private tabSource: MediaStreamAudioSourceNode | null = null;
   private micWorklet: AudioWorkletNode | null = null;
   private tabWorklet: AudioWorkletNode | null = null;
+  private silentGain: GainNode | null = null;
 
   private micStream: MediaStream | null = null;
   private tabStream: MediaStream | null = null;
@@ -31,6 +32,7 @@ export class AudioPipeline {
 
   private isRunning = false;
   private isPausedState = false;
+  private isMicMuted = false;
 
   private lastLevelEmitTime: Record<AudioChannel, number> = {
     mic: 0,
@@ -84,6 +86,17 @@ export class AudioPipeline {
     this.setupWorkletPort(this.tabWorklet, 'tab');
     this.tabSource.connect(this.tabWorklet);
 
+    // CRITICAL: Web Audio operates on a pull architecture.
+    // If worklet nodes are not connected to audioContext.destination, the browser considers
+    // the graph inactive and does NOT pump process() audio frames, leaving buffers silent.
+    // Connecting both worklets through a 0-gain node to destination forces continuous rendering
+    // without producing any audible speaker feedback.
+    this.silentGain = this.audioContext.createGain();
+    this.silentGain.gain.value = 0;
+    this.micWorklet.connect(this.silentGain);
+    this.tabWorklet.connect(this.silentGain);
+    this.silentGain.connect(this.audioContext.destination);
+
     // Recording timing
     this.startTime = this.audioContext.currentTime;
     this.pauseTime = 0;
@@ -92,9 +105,35 @@ export class AudioPipeline {
     this.isPausedState = false;
   }
 
+  /**
+   * Sets microphone mute state. When muted, mic track is disabled, level emits 0,
+   * and no audio frames are forwarded to the STT session.
+   */
+  setMicMuted(muted: boolean): void {
+    this.isMicMuted = muted;
+    if (this.micStream) {
+      this.micStream.getAudioTracks().forEach((track) => {
+        track.enabled = !muted;
+      });
+    }
+    if (muted) {
+      this.callbacks.onLevel?.('mic', 0);
+    }
+  }
+
+  getMicMuted(): boolean {
+    return this.isMicMuted;
+  }
+
   private setupWorkletPort(worklet: AudioWorkletNode, channel: AudioChannel): void {
     worklet.port.onmessage = (event: MessageEvent<{ pcm: ArrayBuffer; rms: number }>) => {
       if (!this.isRunning || this.isPausedState) {
+        return;
+      }
+
+      // If microphone is muted by user, suppress frame emission and emit 0 level
+      if (channel === 'mic' && this.isMicMuted) {
+        this.callbacks.onLevel?.('mic', 0);
         return;
       }
 
@@ -146,6 +185,12 @@ export class AudioPipeline {
   async stop(): Promise<void> {
     this.isRunning = false;
     this.isPausedState = false;
+
+    // Disconnect silent gain
+    if (this.silentGain) {
+      this.silentGain.disconnect();
+      this.silentGain = null;
+    }
 
     // Disconnect worklets
     if (this.micWorklet) {

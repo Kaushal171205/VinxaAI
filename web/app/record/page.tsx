@@ -87,6 +87,20 @@ export default function RecordPage() {
     }
   }, [handleCleanTeardown, store.meetingId]);
 
+  // Toggle Microphone Mute
+  const handleToggleMicMute = useCallback(() => {
+    const nextMuted = !store.isMicMuted;
+    store.toggleMicMuted();
+    if (pipelineRef.current) {
+      pipelineRef.current.setMicMuted(nextMuted);
+    }
+    setToastMessage(
+      nextMuted
+        ? 'Microphone muted — your speech will not be transcribed'
+        : 'Microphone unmuted — your speech is live'
+    );
+  }, [store]);
+
   // Highlight action: saves moment via WS + REST, shows toast
   const handleHighlight = useCallback(async () => {
     const currentMs = recordingTimeMs > 0 ? recordingTimeMs : 1000;
@@ -121,7 +135,7 @@ export default function RecordPage() {
     setToastMessage('Moment saved to timeline');
   }, [recordingTimeMs, store]);
 
-  // Global Hotkey Listener: Alt+H or Ctrl+Shift+H
+  // Global Hotkey Listener: Alt+H or Ctrl+Shift+H for Highlight, 'M' or Alt+M for Mic Mute
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Don't trigger if user is actively typing in an input or textarea
@@ -140,12 +154,23 @@ export default function RecordPage() {
         if (step === 'recording') {
           handleHighlight();
         }
+        return;
+      }
+
+      const isMKey = (e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey;
+      const isAltM = e.altKey && e.code === 'KeyM';
+
+      if (isMKey || isAltM) {
+        e.preventDefault();
+        if (step === 'recording') {
+          handleToggleMicMute();
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [step, handleHighlight]);
+  }, [step, handleHighlight, handleToggleMicMute]);
 
   // Start Meeting & Recording Workflow
   const handleStartRecording = async () => {
@@ -228,6 +253,7 @@ export default function RecordPage() {
       });
 
       await pipeline.start(micStream, tabStream);
+      pipeline.setMicMuted(store.isMicMuted);
       setStep('recording');
     } catch (err: unknown) {
       if (err instanceof NoTabAudioError) {
@@ -274,6 +300,8 @@ export default function RecordPage() {
         recordingTimeMs={recordingTimeMs}
         segments={store.segments}
         speakerOverrides={store.speakerOverrides}
+        isMicMuted={store.isMicMuted}
+        onToggleMicMute={handleToggleMicMute}
         onHighlight={handleHighlight}
         onStop={handleStopRecording}
         onClose={() => setIsMiniWindowOpen(false)}
@@ -381,6 +409,8 @@ export default function RecordPage() {
             latencyMs={store.latencyMs}
             micLevel={store.micLevel}
             tabLevel={store.tabLevel}
+            isMicMuted={store.isMicMuted}
+            onToggleMicMute={handleToggleMicMute}
             onHighlight={handleHighlight}
             onPopOut={() => setIsMiniWindowOpen(true)}
             onStop={handleStopRecording}
