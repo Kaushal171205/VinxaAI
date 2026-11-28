@@ -11,7 +11,11 @@ export interface AudioPipelineCallbacks {
  *
  * Orchestrates dual-channel audio capture using ONE shared AudioContext.
  * - Channels ('mic' and 'tab') are routed to separate AudioWorkletNodes and NEVER mixed.
- * - Audio is not routed to destination to prevent feedback or audio loopback.
+ * - Both source nodes are ALSO connected through a silent GainNode to
+ *   audioContext.destination.  This is CRITICAL: Chromium's Web Audio uses a
+ *   pull architecture — if no path leads to .destination, process() callbacks
+ *   receive silence.  Connecting the *source* (not just the worklet output)
+ *   guarantees the browser's IPC audio pump stays alive.
  * - Tracks elapsed recording time relative to audioContext.currentTime.
  * - Emits onFrame (~100ms chunks) and onLevel (~15fps metrics).
  */
@@ -34,6 +38,9 @@ export class AudioPipeline {
   private isPausedState = false;
   private isMicMuted = false;
 
+  // Diagnostic: log once when first non-zero tab audio arrives
+  private hasLoggedTabAudio = false;
+
   private lastLevelEmitTime: Record<AudioChannel, number> = {
     mic: 0,
     tab: 0
@@ -55,9 +62,12 @@ export class AudioPipeline {
 
     this.micStream = micStream;
     this.tabStream = tabStream;
+    this.hasLoggedTabAudio = false;
 
     // Create single AudioContext
-    const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioContextClass =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     this.audioContext = new AudioContextClass();
 
     // Auto-resume if in suspended state due to browser autoplay policies
@@ -74,28 +84,43 @@ export class AudioPipeline {
       throw err;
     }
 
-    // Set up microphone branch
+    // ── Silent gain node: connects to destination so the pull graph stays alive ──
+    this.silentGain = this.audioContext.createGain();
+    this.silentGain.gain.value = 0; // zero gain = no audible output
+
+    // ── Microphone branch ──
     this.micSource = this.audioContext.createMediaStreamSource(micStream);
     this.micWorklet = new AudioWorkletNode(this.audioContext, 'pcm-processor');
     this.setupWorkletPort(this.micWorklet, 'mic');
     this.micSource.connect(this.micWorklet);
+    // Also connect mic source → silentGain → destination (keeps pull graph alive)
+    this.micSource.connect(this.silentGain);
 
-    // Set up tab audio branch (isolated)
+    // ── Tab audio branch ──
     this.tabSource = this.audioContext.createMediaStreamSource(tabStream);
     this.tabWorklet = new AudioWorkletNode(this.audioContext, 'pcm-processor');
     this.setupWorkletPort(this.tabWorklet, 'tab');
     this.tabSource.connect(this.tabWorklet);
+    // CRITICAL: also connect tab source → silentGain → destination.
+    // Without this, Chromium's IPC audio pump may not deliver frames from
+    // the getDisplayMedia stream to the AudioWorkletNode.
+    this.tabSource.connect(this.silentGain);
 
-    // CRITICAL: Web Audio operates on a pull architecture.
-    // If worklet nodes are not connected to audioContext.destination, the browser considers
-    // the graph inactive and does NOT pump process() audio frames, leaving buffers silent.
-    // Connecting both worklets through a 0-gain node to destination forces continuous rendering
-    // without producing any audible speaker feedback.
-    this.silentGain = this.audioContext.createGain();
-    this.silentGain.gain.value = 0;
-    this.micWorklet.connect(this.silentGain);
-    this.tabWorklet.connect(this.silentGain);
+    // Connect the silent gain to destination (single connection, shared by both branches)
     this.silentGain.connect(this.audioContext.destination);
+
+    // Log audio context state
+    console.log('[AudioPipeline] AudioContext sampleRate:', this.audioContext.sampleRate);
+    console.log('[AudioPipeline] AudioContext state:', this.audioContext.state);
+    console.log(
+      '[AudioPipeline] Tab stream tracks:',
+      tabStream.getAudioTracks().map((t) => ({
+        readyState: t.readyState,
+        enabled: t.enabled,
+        muted: t.muted,
+        label: t.label
+      }))
+    );
 
     // Recording timing
     this.startTime = this.audioContext.currentTime;
@@ -139,6 +164,12 @@ export class AudioPipeline {
 
       const { pcm, rms } = event.data;
       if (!this.audioContext) return;
+
+      // Diagnostic: log first non-zero tab audio
+      if (channel === 'tab' && !this.hasLoggedTabAudio && rms > 0.001) {
+        this.hasLoggedTabAudio = true;
+        console.log('[AudioPipeline] ✅ First non-zero tab audio received! RMS:', rms.toFixed(4));
+      }
 
       // Calculate tMs relative to start, subtracting pause duration
       const currentTime = this.audioContext.currentTime;

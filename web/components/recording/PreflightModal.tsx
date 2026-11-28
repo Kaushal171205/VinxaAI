@@ -45,6 +45,9 @@ export function PreflightModal({ isOpen, onProceed, onClose }: PreflightModalPro
       // Create AudioContext to compute test levels
       const AudioCtxClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       audioCtx = new AudioCtxClass();
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume();
+      }
 
       const micSource = audioCtx.createMediaStreamSource(micStream);
       const micAnalyser = audioCtx.createAnalyser();

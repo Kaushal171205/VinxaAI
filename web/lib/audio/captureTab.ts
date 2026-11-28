@@ -11,11 +11,15 @@ export interface CaptureTabOptions {
 
 /**
  * Captures browser tab audio using getDisplayMedia.
- * - Prompts for video + audio (required by browser spec).
- * - Enforces Chromium options to capture pristine tab audio without browser echo cancellation or noise suppression.
- * - Attaches the stream to a hidden muted HTMLAudioElement to force Chromium's renderer to continuously pump audio frames into the Web Audio API.
- * - Throws a typed NoTabAudioError if the user forgot to check "Share tab audio".
- * - Attaches an 'ended' listener on the audio track to detect when user stops sharing via the browser bar.
+ *
+ * Key Chromium constraints for reliable audio:
+ *   - suppressLocalAudioPlayback: false → keeps Chrome's internal audio pipeline active
+ *     so the MediaStreamTrack actually receives decoded PCM data.  Setting it to true
+ *     (or relying on a muted <audio> element) causes Chrome to optimise away the
+ *     decoder, producing a silent track.
+ *   - echoCancellation / noiseSuppression / autoGainControl: false → prevents Chrome
+ *     from treating tab audio as a feedback loop and muting it.
+ *   - video: true is required by the spec; we immediately stop the video track.
  */
 export async function captureTab(options?: CaptureTabOptions): Promise<CaptureTabResult> {
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
@@ -24,22 +28,28 @@ export async function captureTab(options?: CaptureTabOptions): Promise<CaptureTa
 
   let stream: MediaStream;
   try {
-    const displayMediaOptions: DisplayMediaStreamOptions = {
+    // Chrome-specific: type-widen to pass non-standard constraints
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const displayMediaOptions: Record<string, unknown> = {
       video: true,
       audio: {
+        // Keep the tab audio pipeline alive — critical for AudioWorklet to receive data
+        suppressLocalAudioPlayback: false,
+        // Disable all processing that could mute or distort tab audio
         echoCancellation: false,
         noiseSuppression: false,
         autoGainControl: false,
-        systemAudio: 'include'
-      } as unknown as boolean,
-      // Chrome-specific flags to encourage tab audio capture
+      },
+      // Chrome-specific non-standard constraints
       systemAudio: 'include',
       selfBrowserSurface: 'exclude',
       surfaceSwitching: 'include',
-      monitorTypeSurfaces: 'exclude'
-    } as unknown as DisplayMediaStreamOptions;
+      monitorTypeSurfaces: 'exclude',
+    };
 
-    stream = await navigator.mediaDevices.getDisplayMedia(displayMediaOptions);
+    stream = await navigator.mediaDevices.getDisplayMedia(
+      displayMediaOptions as DisplayMediaStreamOptions
+    );
   } catch (err: unknown) {
     if (err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'AbortError')) {
       throw new CaptureCancelledError();
@@ -50,37 +60,38 @@ export async function captureTab(options?: CaptureTabOptions): Promise<CaptureTa
   // Validate that audio was shared
   const audioTracks = stream.getAudioTracks();
   if (audioTracks.length === 0) {
-    // Stop any remaining tracks and throw typed error
     stream.getTracks().forEach((t) => t.stop());
     throw new NoTabAudioError();
   }
 
   const audioTrack = audioTracks[0];
 
-  // CRITICAL Chromium workaround:
-  // In Chromium, getDisplayMedia audio tracks do not pull data into AudioContext/AudioWorklet
-  // unless actively consumed by an HTML media element. Attaching to a hidden muted
-  // <audio> element forces the inter-process audio stream to stay pumped and active.
-  let dummyAudio: HTMLAudioElement | null = null;
-  if (typeof document !== 'undefined') {
-    dummyAudio = document.createElement('audio');
-    dummyAudio.srcObject = stream;
-    dummyAudio.muted = true; // Prevents local acoustic loopback
-    dummyAudio.autoplay = true;
-    dummyAudio.style.display = 'none';
-    document.body.appendChild(dummyAudio);
-    dummyAudio.play().catch(() => {});
+  // Stop the video track immediately — we only need audio.
+  // Stopping the video track does NOT stop the audio track (per spec).
+  const videoTracks = stream.getVideoTracks();
+  for (const vt of videoTracks) {
+    vt.stop();
   }
+
+  // Log track state for debugging
+  console.log('[captureTab] audioTrack.readyState:', audioTrack.readyState);
+  console.log('[captureTab] audioTrack.enabled:', audioTrack.enabled);
+  console.log('[captureTab] audioTrack.muted:', audioTrack.muted);
+  console.log('[captureTab] audioTrack.label:', audioTrack.label);
+  console.log('[captureTab] stream.active:', stream.active);
+
+  // Warn in console if the track starts muted (browser-level, not user-controlled)
+  audioTrack.addEventListener('mute', () => {
+    console.warn('[captureTab] Audio track was MUTED by the browser — source may be inactive.');
+  });
+  audioTrack.addEventListener('unmute', () => {
+    console.log('[captureTab] Audio track UNMUTED — source is active again.');
+  });
 
   // Listen for the user clicking "Stop sharing" in the native browser bar
   audioTrack.addEventListener(
     'ended',
     () => {
-      if (dummyAudio) {
-        dummyAudio.srcObject = null;
-        dummyAudio.remove();
-        dummyAudio = null;
-      }
       options?.onEnded?.();
     },
     { once: true }
