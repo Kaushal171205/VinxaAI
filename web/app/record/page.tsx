@@ -15,6 +15,8 @@ import { MiniWindow } from '@/components/recording/MiniWindow';
 import { PreflightModal } from '@/components/recording/PreflightModal';
 import { SilentTabWarning } from '@/components/recording/SilentTabWarning';
 import { Toast } from '@/components/recording/Toast';
+import { NamePromptCard } from '@/components/recording/NamePromptCard';
+import { PreStopReviewModal } from '@/components/recording/PreStopReviewModal';
 import { NoTabAudioError, CaptureCancelledError, PermissionDeniedError } from '@/lib/audio/errors';
 
 export default function RecordPage() {
@@ -25,9 +27,12 @@ export default function RecordPage() {
   const [titleInput, setTitleInput] = useState<string>('Engineering Architecture Sync');
   const [userNameInput, setUserNameInput] = useState<string>('Alex (Lead)');
   const [languageInput, setLanguageInput] = useState<string>('en');
+  const [rosterInput, setRosterInput] = useState<string>('');
+  const [rosterList, setRosterList] = useState<string[]>([]);
 
   const [isPreflightOpen, setIsPreflightOpen] = useState(false);
   const [isMiniWindowOpen, setIsMiniWindowOpen] = useState(false);
+  const [isPreStopReviewOpen, setIsPreStopReviewOpen] = useState(false);
   const [highlightedTimeMs, setHighlightedTimeMs] = useState<number | null>(null);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -72,22 +77,27 @@ export default function RecordPage() {
     setIsMiniWindowOpen(false);
   }, []);
 
-  // Stop Recording Workflow
+  // Stop Recording Workflow: immediately trigger background notes generation,
+  // and show Pre-Stop review if unnamed canonical tab speakers remain.
   const handleStopRecording = useCallback(async () => {
     handleCleanTeardown();
-    setStep('stopped');
+
+    const hasUnnamed = Object.values(store.speakers).some(
+      (s) => s.id.startsWith('tab:') && s.aliasOf === null && !s.displayName?.trim()
+    );
+    if (hasUnnamed) {
+      setIsPreStopReviewOpen(true);
+    } else {
+      setStep('stopped');
+    }
 
     if (store.meetingId) {
       const gatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8080';
-      try {
-        await fetch(`${gatewayUrl}/meetings/${store.meetingId}/stop`, {
-          method: 'POST'
-        });
-      } catch (err) {
-        console.error('Failed to notify gateway of stop:', err);
-      }
+      fetch(`${gatewayUrl}/meetings/${store.meetingId}/stop`, {
+        method: 'POST'
+      }).catch((err) => console.error('Failed to notify gateway of stop:', err));
     }
-  }, [handleCleanTeardown, store.meetingId]);
+  }, [handleCleanTeardown, store.meetingId, store.speakers]);
 
   // Toggle Microphone Mute
   const handleToggleMicMute = useCallback(() => {
@@ -201,7 +211,8 @@ export default function RecordPage() {
         body: JSON.stringify({
           title: titleInput,
           userName: userNameInput,
-          language: languageInput
+          language: languageInput,
+          roster: rosterList
         })
       });
 
@@ -209,14 +220,15 @@ export default function RecordPage() {
         throw new Error(`Failed to create meeting: ${createRes.status} ${await createRes.text()}`);
       }
 
-      const { meetingId, streamToken, ownerToken } = await createRes.json();
+      const { meetingId, streamToken, ownerToken, roster } = await createRes.json();
       store.setMeetingMetadata({
         meetingId,
         streamToken,
         ownerToken,
         title: titleInput,
         userName: userNameInput,
-        language: languageInput
+        language: languageInput,
+        roster: Array.isArray(roster) ? roster : rosterList
       });
 
       // 2. Capture Microphone
@@ -354,13 +366,32 @@ export default function RecordPage() {
       <MiniWindow
         isOpen={isMiniWindowOpen}
         recordingTimeMs={recordingTimeMs}
-        segments={store.segments}
-        speakerOverrides={store.speakerOverrides}
+        lines={resolvedLines}
+        speakers={store.speakers}
+        roster={store.roster}
+        pendingPrompts={store.pendingNamePrompts}
+        onRenameSpeaker={handleRenameSpeaker}
+        onMergeSpeaker={handleMergeSpeaker}
+        onSkipPrompt={(speakerId) => store.dismissNamePrompt(speakerId)}
         isMicMuted={store.isMicMuted}
         onToggleMicMute={handleToggleMicMute}
         onHighlight={handleHighlight}
         onStop={handleStopRecording}
         onClose={() => setIsMiniWindowOpen(false)}
+      />
+
+      {/* Pre-Stop Review Modal for unnamed voices */}
+      <PreStopReviewModal
+        isOpen={isPreStopReviewOpen}
+        speakers={store.speakers}
+        lines={resolvedLines}
+        roster={store.roster}
+        onRename={handleRenameSpeaker}
+        onMerge={handleMergeSpeaker}
+        onContinueWithoutNaming={() => {
+          setIsPreStopReviewOpen(false);
+          setStep('stopped');
+        }}
       />
 
       {/* Moment Saved Toast Notification */}
@@ -431,6 +462,65 @@ export default function RecordPage() {
                   </select>
                 </div>
               </div>
+
+              {/* Optional Roster Chips ("Who's in this meeting?") */}
+              <div>
+                <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
+                  Who&apos;s in this meeting? <span className="text-neutral-500 font-normal">(optional, enables one-tap naming)</span>
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={rosterInput}
+                    onChange={(e) => setRosterInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const trimmed = rosterInput.trim();
+                        if (trimmed && !rosterList.includes(trimmed)) {
+                          setRosterList([...rosterList, trimmed]);
+                          setRosterInput('');
+                        }
+                      }
+                    }}
+                    placeholder="Add participant name + Enter..."
+                    className="flex-1 px-4 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-white text-sm focus:outline-none focus:border-cyan-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const trimmed = rosterInput.trim();
+                      if (trimmed && !rosterList.includes(trimmed)) {
+                        setRosterList([...rosterList, trimmed]);
+                        setRosterInput('');
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-semibold"
+                  >
+                    Add
+                  </button>
+                </div>
+                {rosterList.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {rosterList.map((name) => (
+                      <span
+                        key={name}
+                        className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-cyan-950/70 border border-cyan-800 text-cyan-200 text-xs font-semibold"
+                      >
+                        <span>{name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setRosterList(rosterList.filter((r) => r !== name))}
+                          className="text-cyan-400 hover:text-white"
+                          aria-label={`Remove ${name}`}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="pt-2 space-y-3">
@@ -488,6 +578,16 @@ export default function RecordPage() {
             onReassignLine={handleReassignLine}
             onUndo={handleUndoSpeakerEdit}
             highlightedTimeMs={highlightedTimeMs}
+          />
+
+          {/* Non-blocking NamePromptCard anchored near bottom of transcript */}
+          <NamePromptCard
+            pendingPrompts={store.pendingNamePrompts}
+            speakers={store.speakers}
+            roster={store.roster}
+            onRename={handleRenameSpeaker}
+            onMerge={handleMergeSpeaker}
+            onSkip={(speakerId) => store.dismissNamePrompt(speakerId)}
           />
 
           {/* Moments Timeline Strip under transcript */}

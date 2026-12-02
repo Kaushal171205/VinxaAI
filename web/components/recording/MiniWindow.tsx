@@ -2,12 +2,18 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { TranscriptEvent } from '@wrapup/shared';
+import { SpeakerId, SpeakerRecord, resolveSpeaker } from '@wrapup/shared';
+import { PendingNamePrompt, ResolvedTranscriptLine } from '@/lib/store/useMeetingStore';
 
 interface MiniWindowProps {
   recordingTimeMs: number;
-  segments: TranscriptEvent[];
-  speakerOverrides: Record<string, string>;
+  lines: ResolvedTranscriptLine[];
+  speakers: Record<string, SpeakerRecord>;
+  roster: string[];
+  pendingPrompts: PendingNamePrompt[];
+  onRenameSpeaker: (speakerId: SpeakerId, name: string) => void;
+  onMergeSpeaker: (from: SpeakerId, into: SpeakerId) => void;
+  onSkipPrompt: (speakerId: SpeakerId) => void;
   isMicMuted?: boolean;
   onToggleMicMute?: () => void;
   onHighlight: () => void;
@@ -18,8 +24,13 @@ interface MiniWindowProps {
 
 export function MiniWindow({
   recordingTimeMs,
-  segments,
-  speakerOverrides,
+  lines,
+  speakers,
+  roster,
+  pendingPrompts,
+  onRenameSpeaker,
+  onMergeSpeaker,
+  onSkipPrompt,
   isMicMuted = false,
   onToggleMicMute,
   onHighlight,
@@ -31,15 +42,39 @@ export function MiniWindow({
   const fallbackWindowRef = useRef<Window | null>(null);
   const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
 
-  // Format mm:ss
   const totalSeconds = Math.floor(recordingTimeMs / 1000);
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   const timeFormatted = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 
-  const last3Segments = segments.slice(-3);
+  const last3Lines = lines.slice(-3);
+  const activePrompt = pendingPrompts[0] ?? null;
 
-  // Initialize BroadcastChannel for fallback popup communication
+  const usedNames = new Set(
+    Object.values(speakers)
+      .filter((s) => s.aliasOf === null && s.displayName?.trim())
+      .map((s) => s.displayName!.trim().toLowerCase())
+  );
+  const canonicalTabCount = Object.values(speakers).filter(
+    (s) => s.id.startsWith('tab:') && s.aliasOf === null
+  ).length;
+  const availableRoster = roster.filter((r) => !usedNames.has(r.trim().toLowerCase()));
+  const existingNamed = Object.values(speakers)
+    .filter(
+      (s) =>
+        s.aliasOf === null &&
+        s.id !== activePrompt?.speakerId &&
+        Boolean(s.displayName?.trim())
+    )
+    .map((s) => ({
+      id: s.id,
+      name: resolveSpeaker({ speakerId: s.id }, speakers).displayName
+    }));
+  const isRosterFull =
+    roster.length > 0 &&
+    (canonicalTabCount > roster.length || availableRoster.length === 0) &&
+    existingNamed.length > 0;
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const channel = new BroadcastChannel('wrapup_mini_channel');
@@ -50,6 +85,12 @@ export function MiniWindow({
         onHighlight();
       } else if (event.data?.type === 'stop') {
         onStop();
+      } else if (event.data?.type === 'rename_speaker') {
+        onRenameSpeaker(event.data.speakerId, event.data.name);
+      } else if (event.data?.type === 'merge_speaker') {
+        onMergeSpeaker(event.data.from, event.data.into);
+      } else if (event.data?.type === 'skip_prompt') {
+        onSkipPrompt(event.data.speakerId);
       }
     };
 
@@ -57,25 +98,24 @@ export function MiniWindow({
       channel.close();
       broadcastChannelRef.current = null;
     };
-  }, [onHighlight, onStop]);
+  }, [onHighlight, onStop, onRenameSpeaker, onMergeSpeaker, onSkipPrompt]);
 
-  // Broadcast state updates to fallback window
   useEffect(() => {
     if (broadcastChannelRef.current) {
       broadcastChannelRef.current.postMessage({
         type: 'sync',
         recordingTimeMs,
-        segments: last3Segments,
-        speakerOverrides
+        lines: last3Lines,
+        speakers,
+        roster,
+        pendingPrompts
       });
     }
-  }, [recordingTimeMs, last3Segments, speakerOverrides]);
+  }, [recordingTimeMs, last3Lines, speakers, roster, pendingPrompts]);
 
-  // Handle open request
   const openPiP = useCallback(async () => {
     if (typeof window === 'undefined') return;
 
-    // Feature detect documentPictureInPicture
     const win = window as unknown as {
       documentPictureInPicture?: {
         requestWindow: (opts: { width: number; height: number }) => Promise<Window>;
@@ -86,10 +126,9 @@ export function MiniWindow({
       try {
         const pip = await win.documentPictureInPicture.requestWindow({
           width: 380,
-          height: 260
+          height: 300
         });
 
-        // Copy styles into PiP document
         Array.from(document.styleSheets).forEach((sheet) => {
           try {
             if (sheet.cssRules) {
@@ -110,7 +149,6 @@ export function MiniWindow({
         });
 
         pip.document.body.className = 'bg-neutral-950 text-white font-sans antialiased m-0 p-0 overflow-hidden';
-
         pip.addEventListener('pagehide', () => {
           setPipWindow(null);
           onClose();
@@ -123,16 +161,14 @@ export function MiniWindow({
       }
     }
 
-    // Fallback: window.open with BroadcastChannel
     const popup = window.open(
       '/mini',
       'wrapup_mini',
-      'width=380,height=260,resizable=yes,scrollbars=no,status=no'
+      'width=380,height=300,resizable=yes,scrollbars=no,status=no'
     );
     fallbackWindowRef.current = popup;
   }, [onClose]);
 
-  // Handle trigger from parent
   useEffect(() => {
     if (isOpen && !pipWindow && !fallbackWindowRef.current) {
       openPiP();
@@ -148,7 +184,6 @@ export function MiniWindow({
     }
   }, [isOpen, pipWindow, openPiP]);
 
-  // Close automatically on meeting stop
   useEffect(() => {
     return () => {
       if (pipWindow) pipWindow.close();
@@ -178,22 +213,60 @@ export function MiniWindow({
 
       {/* Last 3 transcript lines */}
       <div className="flex-1 my-2 overflow-hidden flex flex-col justify-end space-y-1.5 text-xs">
-        {last3Segments.length === 0 ? (
+        {last3Lines.length === 0 ? (
           <p className="text-neutral-500 italic text-center py-4">Listening for speech...</p>
         ) : (
-          last3Segments.map((seg) => {
-            const displayName = speakerOverrides[seg.speaker] || seg.speaker;
-            return (
-              <div key={seg.id} className="truncate">
-                <span className="font-bold text-cyan-400 mr-1.5">[{displayName}]:</span>
-                <span className={seg.isFinal ? 'text-neutral-200' : 'text-neutral-400 italic'}>
-                  {seg.text}
-                </span>
-              </div>
-            );
-          })
+          last3Lines.map((line) => (
+            <div key={line.id} className="truncate">
+              <span className="font-bold text-cyan-400 mr-1.5">[{line.displayName}]:</span>
+              <span className={line.isFinal ? 'text-neutral-200' : 'text-neutral-400 italic'}>
+                {line.text}
+              </span>
+            </div>
+          ))
         )}
       </div>
+
+      {/* Compact NamePromptCard (roster chips only) */}
+      {activePrompt && (
+        <div className="mb-2 p-2 rounded-lg bg-neutral-900 border border-neutral-700 space-y-1.5">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-semibold text-amber-300">
+              {isRosterFull ? 'Already named?' : 'New voice detected'}
+            </span>
+            <button
+              type="button"
+              onClick={() => onSkipPrompt(activePrompt.speakerId)}
+              className="text-neutral-400 hover:text-white"
+            >
+              Skip
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {isRosterFull
+              ? existingNamed.map((spk) => (
+                  <button
+                    key={spk.id}
+                    type="button"
+                    onClick={() => onMergeSpeaker(activePrompt.speakerId, spk.id)}
+                    className="px-2 py-0.5 rounded bg-cyan-950 text-cyan-200 border border-cyan-700 text-[11px] font-semibold"
+                  >
+                    {spk.name}
+                  </button>
+                ))
+              : availableRoster.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => onRenameSpeaker(activePrompt.speakerId, name)}
+                    className="px-2 py-0.5 rounded bg-cyan-950 text-cyan-200 border border-cyan-700 text-[11px] font-semibold"
+                  >
+                    {name}
+                  </button>
+                ))}
+          </div>
+        </div>
+      )}
 
       {/* Mini Controls: Mute, Highlight & Stop */}
       <div className="flex items-center space-x-2 pt-2 border-t border-neutral-800">

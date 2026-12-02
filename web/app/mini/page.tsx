@@ -1,12 +1,15 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { TranscriptEvent } from '@wrapup/shared';
+import { SpeakerId, SpeakerRecord, resolveSpeaker } from '@wrapup/shared';
+import { PendingNamePrompt, ResolvedTranscriptLine } from '@/lib/store/useMeetingStore';
 
 export default function MiniWindowFallbackPage() {
   const [recordingTimeMs, setRecordingTimeMs] = useState(0);
-  const [segments, setSegments] = useState<TranscriptEvent[]>([]);
-  const [speakerOverrides, setSpeakerOverrides] = useState<Record<string, string>>({});
+  const [lines, setLines] = useState<ResolvedTranscriptLine[]>([]);
+  const [speakers, setSpeakers] = useState<Record<string, SpeakerRecord>>({});
+  const [roster, setRoster] = useState<string[]>([]);
+  const [pendingPrompts, setPendingPrompts] = useState<PendingNamePrompt[]>([]);
   const [channel, setChannel] = useState<BroadcastChannel | null>(null);
 
   useEffect(() => {
@@ -16,8 +19,10 @@ export default function MiniWindowFallbackPage() {
     bc.onmessage = (event) => {
       if (event.data?.type === 'sync') {
         setRecordingTimeMs(event.data.recordingTimeMs || 0);
-        setSegments(event.data.segments || []);
-        setSpeakerOverrides(event.data.speakerOverrides || {});
+        setLines(event.data.lines || []);
+        setSpeakers(event.data.speakers || {});
+        setRoster(event.data.roster || []);
+        setPendingPrompts(event.data.pendingPrompts || []);
       } else if (event.data?.type === 'close') {
         window.close();
       }
@@ -33,14 +38,43 @@ export default function MiniWindowFallbackPage() {
   const seconds = totalSeconds % 60;
   const timeFormatted = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 
-  const handleHighlight = () => {
-    channel?.postMessage({ type: 'highlight' });
-  };
+  const activePrompt = pendingPrompts[0] ?? null;
+  const usedNames = new Set(
+    Object.values(speakers)
+      .filter((s) => s.aliasOf === null && s.displayName?.trim())
+      .map((s) => s.displayName!.trim().toLowerCase())
+  );
+  const canonicalTabCount = Object.values(speakers).filter(
+    (s) => s.id.startsWith('tab:') && s.aliasOf === null
+  ).length;
+  const availableRoster = roster.filter((r) => !usedNames.has(r.trim().toLowerCase()));
+  const existingNamed = Object.values(speakers)
+    .filter(
+      (s) =>
+        s.aliasOf === null &&
+        s.id !== activePrompt?.speakerId &&
+        Boolean(s.displayName?.trim())
+    )
+    .map((s) => ({
+      id: s.id,
+      name: resolveSpeaker({ speakerId: s.id }, speakers).displayName
+    }));
+  const isRosterFull =
+    roster.length > 0 &&
+    (canonicalTabCount > roster.length || availableRoster.length === 0) &&
+    existingNamed.length > 0;
 
+  const handleHighlight = () => channel?.postMessage({ type: 'highlight' });
   const handleStop = () => {
     channel?.postMessage({ type: 'stop' });
     window.close();
   };
+  const handleRename = (speakerId: SpeakerId, name: string) =>
+    channel?.postMessage({ type: 'rename_speaker', speakerId, name });
+  const handleMerge = (from: SpeakerId, into: SpeakerId) =>
+    channel?.postMessage({ type: 'merge_speaker', from, into });
+  const handleSkip = (speakerId: SpeakerId) =>
+    channel?.postMessage({ type: 'skip_prompt', speakerId });
 
   return (
     <main className="flex flex-col h-screen justify-between p-3 bg-neutral-950 text-white select-none">
@@ -58,22 +92,59 @@ export default function MiniWindowFallbackPage() {
       </div>
 
       <div className="flex-1 my-2 overflow-hidden flex flex-col justify-end space-y-1.5 text-xs">
-        {segments.length === 0 ? (
+        {lines.length === 0 ? (
           <p className="text-neutral-500 italic text-center py-4">Listening for speech...</p>
         ) : (
-          segments.map((seg) => {
-            const displayName = speakerOverrides[seg.speaker] || seg.speaker;
-            return (
-              <div key={seg.id} className="truncate">
-                <span className="font-bold text-cyan-400 mr-1.5">[{displayName}]:</span>
-                <span className={seg.isFinal ? 'text-neutral-200' : 'text-neutral-400 italic'}>
-                  {seg.text}
-                </span>
-              </div>
-            );
-          })
+          lines.map((line) => (
+            <div key={line.id} className="truncate">
+              <span className="font-bold text-cyan-400 mr-1.5">[{line.displayName}]:</span>
+              <span className={line.isFinal ? 'text-neutral-200' : 'text-neutral-400 italic'}>
+                {line.text}
+              </span>
+            </div>
+          ))
         )}
       </div>
+
+      {activePrompt && (
+        <div className="mb-2 p-2 rounded-lg bg-neutral-900 border border-neutral-700 space-y-1.5">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-semibold text-amber-300">
+              {isRosterFull ? 'Already named?' : 'New voice detected'}
+            </span>
+            <button
+              type="button"
+              onClick={() => handleSkip(activePrompt.speakerId)}
+              className="text-neutral-400 hover:text-white"
+            >
+              Skip
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {isRosterFull
+              ? existingNamed.map((spk) => (
+                  <button
+                    key={spk.id}
+                    type="button"
+                    onClick={() => handleMerge(activePrompt.speakerId, spk.id)}
+                    className="px-2 py-0.5 rounded bg-cyan-950 text-cyan-200 border border-cyan-700 text-[11px] font-semibold"
+                  >
+                    {spk.name}
+                  </button>
+                ))
+              : availableRoster.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => handleRename(activePrompt.speakerId, name)}
+                    className="px-2 py-0.5 rounded bg-cyan-950 text-cyan-200 border border-cyan-700 text-[11px] font-semibold"
+                  >
+                    {name}
+                  </button>
+                ))}
+          </div>
+        </div>
+      )}
 
       <div className="flex items-center space-x-2 pt-2 border-t border-neutral-800">
         <button
