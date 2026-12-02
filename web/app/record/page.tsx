@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
-import { useMeetingStore } from '@/lib/store/useMeetingStore';
+import { SpeakerId } from '@wrapup/shared';
+import { useMeetingStore, useResolvedSegments } from '@/lib/store/useMeetingStore';
 import { captureMic } from '@/lib/audio/captureMic';
 import { captureTab } from '@/lib/audio/captureTab';
 import { AudioPipeline } from '@/lib/audio/AudioPipeline';
@@ -18,6 +19,7 @@ import { NoTabAudioError, CaptureCancelledError, PermissionDeniedError } from '@
 
 export default function RecordPage() {
   const store = useMeetingStore();
+  const resolvedLines = useResolvedSegments();
 
   const [step, setStep] = useState<'setup' | 'recording' | 'stopped'>('setup');
   const [titleInput, setTitleInput] = useState<string>('Engineering Architecture Sync');
@@ -135,14 +137,25 @@ export default function RecordPage() {
     setToastMessage('Moment saved to timeline');
   }, [recordingTimeMs, store]);
 
-  // Global Hotkey Listener: Alt+H or Ctrl+Shift+H for Highlight, 'M' or Alt+M for Mic Mute
+  // Global Hotkey Listener: Alt+H or Ctrl+Shift+H for Highlight, 'M' or Alt+M for Mic Mute, Ctrl/Cmd+Z for Undo
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't trigger if user is actively typing in an input or textarea
+      const activeEl = document.activeElement as HTMLElement | null;
+      // Don't trigger if user is actively typing in an input, textarea, select, or contentEditable
       if (
-        document.activeElement?.tagName === 'INPUT' ||
-        document.activeElement?.tagName === 'TEXTAREA'
+        activeEl?.tagName === 'INPUT' ||
+        activeEl?.tagName === 'TEXTAREA' ||
+        activeEl?.tagName === 'SELECT' ||
+        activeEl?.isContentEditable
       ) {
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (step === 'recording' && store.editStack.length > 0) {
+          store.undoLastSpeakerEdit({ onError: (msg) => setToastMessage(msg) });
+        }
         return;
       }
 
@@ -170,7 +183,7 @@ export default function RecordPage() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [step, handleHighlight, handleToggleMicMute]);
+  }, [step, handleHighlight, handleToggleMicMute, store]);
 
   // Start Meeting & Recording Workflow
   const handleStartRecording = async () => {
@@ -228,6 +241,33 @@ export default function RecordPage() {
         },
         onConnectionState: (state) => {
           store.setConnectionState(state);
+        },
+        onSpeakerNew: (payload) => {
+          store.enqueueSpeakerNew(payload);
+        },
+        onSpeakerUpdated: (speakersList) => {
+          store.setSpeakers(speakersList);
+        },
+        onRefreshToken: async () => {
+          const res = await fetch(`${gatewayUrl}/meetings/${meetingId}/token`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ownerToken, userName: userNameInput })
+          });
+          if (!res.ok) return null;
+          const data = (await res.json()) as { streamToken?: string };
+          if (data.streamToken) {
+            store.setMeetingMetadata({
+              meetingId,
+              streamToken: data.streamToken,
+              ownerToken,
+              title: titleInput,
+              userName: userNameInput,
+              language: languageInput
+            });
+            return data.streamToken;
+          }
+          return null;
         }
       });
       streamClientRef.current = streamClient;
@@ -267,23 +307,39 @@ export default function RecordPage() {
     }
   };
 
-  // Speaker Rename Handler (updates store + WS + REST)
-  const handleRenameSpeaker = (oldName: string, newName: string) => {
-    store.setSpeakerOverride(oldName, newName);
+  // Speaker control handlers (optimistic + rollback + toast)
+  const handleRenameSpeaker = useCallback(
+    (speakerId: SpeakerId, newName: string) => {
+      store.renameSpeakerOptimistic(speakerId, newName, {
+        onError: (msg) => setToastMessage(msg)
+      });
+    },
+    [store]
+  );
 
-    if (streamClientRef.current) {
-      streamClientRef.current.sendSpeakerRename(oldName, newName);
-    }
+  const handleMergeSpeaker = useCallback(
+    (from: SpeakerId, into: SpeakerId) => {
+      store.mergeSpeakerOptimistic(from, into, {
+        onError: (msg) => setToastMessage(msg)
+      });
+    },
+    [store]
+  );
 
-    if (store.meetingId) {
-      const gatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8080';
-      fetch(`${gatewayUrl}/meetings/${store.meetingId}/speakers`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: oldName, to: newName, oldName, newName })
-      }).catch((err) => console.warn('Failed to persist speaker rename:', err));
-    }
-  };
+  const handleReassignLine = useCallback(
+    (segmentId: string, toSpeakerId: SpeakerId) => {
+      store.reassignLinesOptimistic([segmentId], toSpeakerId, {
+        onError: (msg) => setToastMessage(msg)
+      });
+    },
+    [store]
+  );
+
+  const handleUndoSpeakerEdit = useCallback(() => {
+    store.undoLastSpeakerEdit({
+      onError: (msg) => setToastMessage(msg)
+    });
+  }, [store]);
 
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100 flex flex-col font-sans select-text">
@@ -422,11 +478,15 @@ export default function RecordPage() {
             tabLevel={store.tabLevel}
           />
 
-          {/* Transcript View: lines, speaker color chips, auto-scroll, inline rename */}
+          {/* Transcript View: memoized lines, speaker color chips, popover actions, auto-scroll */}
           <TranscriptView
-            segments={store.segments}
-            speakerOverrides={store.speakerOverrides}
+            lines={resolvedLines}
+            speakers={store.speakers}
+            canUndo={store.editStack.length > 0}
             onRenameSpeaker={handleRenameSpeaker}
+            onMergeSpeaker={handleMergeSpeaker}
+            onReassignLine={handleReassignLine}
+            onUndo={handleUndoSpeakerEdit}
             highlightedTimeMs={highlightedTimeMs}
           />
 

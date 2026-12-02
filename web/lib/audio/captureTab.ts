@@ -41,10 +41,12 @@ export async function captureTab(options?: CaptureTabOptions): Promise<CaptureTa
         autoGainControl: false,
       },
       // Chrome-specific non-standard constraints
+      // Allow both Chrome Tab ("Share tab audio") and Entire Screen ("Share system audio")
+      // so Google Meet WebRTC audio and multi-tab presentations (e.g. YouTube) are captured.
       systemAudio: 'include',
       selfBrowserSurface: 'exclude',
       surfaceSwitching: 'include',
-      monitorTypeSurfaces: 'exclude',
+      monitorTypeSurfaces: 'include',
     };
 
     stream = await navigator.mediaDevices.getDisplayMedia(
@@ -66,12 +68,10 @@ export async function captureTab(options?: CaptureTabOptions): Promise<CaptureTa
 
   const audioTrack = audioTracks[0];
 
-  // Stop the video track immediately — we only need audio.
-  // Stopping the video track does NOT stop the audio track (per spec).
-  const videoTracks = stream.getVideoTracks();
-  for (const vt of videoTracks) {
-    vt.stop();
-  }
+  // Keep video track(s) alive while recording: stopping the video track of a
+  // getDisplayMedia stream on macOS Chrome can cause the browser to tear down
+  // or stall the tab audio capture pipeline. AudioPipeline.stop() stops all
+  // tracks when recording ends.
 
   // Log track state for debugging
   console.log('[captureTab] audioTrack.readyState:', audioTrack.readyState);

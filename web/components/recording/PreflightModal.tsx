@@ -156,9 +156,9 @@ export function PreflightModal({ isOpen, onProceed, onClose }: PreflightModalPro
             <div className="w-7 h-7 rounded-full bg-amber-500/20 text-amber-400 font-bold text-xs flex items-center justify-center">
               3
             </div>
-            <h3 className="text-sm font-bold text-amber-300">Share tab audio</h3>
+            <h3 className="text-sm font-bold text-amber-300">Share meeting / system audio</h3>
             <p className="text-xs text-amber-200/90 leading-relaxed">
-              Pick the meeting tab and <span className="font-bold underline">tick &quot;Share tab audio&quot;</span>.
+              For Google Meet or multi-tab calls, pick <span className="font-bold">Entire Screen</span> and tick <span className="font-bold underline">&quot;Share system audio&quot;</span> (or pick a single Chrome Tab + <span className="font-bold underline">&quot;Share tab audio&quot;</span>).
             </p>
           </div>
         </div>

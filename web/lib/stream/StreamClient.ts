@@ -3,10 +3,30 @@ import {
   TranscriptEvent,
   ServerMessage,
   Moment,
+  SpeakerRecord,
   encodeFrame
 } from '@wrapup/shared';
 
 export type ConnectionState = 'connecting' | 'live' | 'reconnecting' | 'closed';
+
+/**
+ * Checks whether a JWT is missing, malformed, or within `bufferMs` of its `exp` claim.
+ * Does not verify the signature (server-side `jwt.verify` enforces authenticity).
+ */
+export function isTokenExpiringSoon(token: string | null, bufferMs = 60_000): boolean {
+  if (!token) return true;
+  const parts = token.split('.');
+  if (parts.length !== 3) return true;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded)) as { exp?: unknown };
+    if (typeof payload.exp !== 'number') return false;
+    return Date.now() >= payload.exp * 1000 - bufferMs;
+  } catch {
+    return true;
+  }
+}
 
 export interface StreamClientCallbacks {
   onTranscript?: (event: TranscriptEvent) => void;
@@ -15,6 +35,13 @@ export interface StreamClientCallbacks {
   onLatency?: (latencyMs: number, details?: unknown) => void;
   onError?: (err: Error) => void;
   onConnectionState?: (state: ConnectionState) => void;
+  onRefreshToken?: () => Promise<string | null>;
+  onSpeakerNew?: (payload: {
+    speaker: SpeakerRecord;
+    triggeringSegmentId: string;
+    quote: string;
+  }) => void;
+  onSpeakerUpdated?: (speakers: SpeakerRecord[]) => void;
 }
 
 interface BufferedAudioFrame {
@@ -43,6 +70,8 @@ export class StreamClient {
   private reconnectTimer: NodeJS.Timeout | null = null;
 
   private isReadyForFrames = false;
+  private lastAuthErrorCode: string | null = null;
+  private hasAttemptedAuthRefresh = false;
 
   constructor(callbacks: StreamClientCallbacks) {
     this.callbacks = callbacks;
@@ -59,19 +88,55 @@ export class StreamClient {
     this.language = options?.language || 'en';
     this.isExplicitlyClosed = false;
     this.reconnectAttempt = 0;
+    this.lastAuthErrorCode = null;
+    this.hasAttemptedAuthRefresh = false;
 
     await this.initSocket();
   }
 
-  private initSocket(): Promise<void> {
-    if (this.isExplicitlyClosed) return Promise.resolve();
+  private async ensureValidToken(): Promise<boolean> {
+    if (!isTokenExpiringSoon(this.streamToken)) {
+      return true;
+    }
+
+    if (this.callbacks.onRefreshToken) {
+      try {
+        const refreshed = await this.callbacks.onRefreshToken();
+        if (refreshed && !isTokenExpiringSoon(refreshed, 0)) {
+          this.streamToken = refreshed;
+          return true;
+        }
+      } catch (err) {
+        this.callbacks.onError?.(
+          err instanceof Error ? err : new Error('Failed to refresh stream token')
+        );
+        return false;
+      }
+    }
+
+    // If the token is only within the proactive buffer (not yet expired), allow connecting
+    // when no refresh handler is configured; if already expired, fail fast.
+    return Boolean(this.streamToken && !isTokenExpiringSoon(this.streamToken, 0));
+  }
+
+  private async initSocket(): Promise<void> {
+    if (this.isExplicitlyClosed) return;
 
     this.clearReconnectTimer();
     this.isReadyForFrames = false;
+    this.lastAuthErrorCode = null;
 
     const nextState: ConnectionState =
       this.reconnectAttempt > 0 ? 'reconnecting' : 'connecting';
     this.setConnectionState(nextState);
+
+    const hasValidToken = await this.ensureValidToken();
+    if (!hasValidToken || !this.streamToken) {
+      this.isExplicitlyClosed = true;
+      this.setConnectionState('closed');
+      this.callbacks.onError?.(new Error('Stream token is expired or invalid.'));
+      return;
+    }
 
     const gatewayWsUrl =
       process.env.NEXT_PUBLIC_GATEWAY_WS_URL || 'ws://localhost:8080/ws';
@@ -79,7 +144,7 @@ export class StreamClient {
     const baseStreamUrl = gatewayWsUrl.replace(/\/ws\/?$/, '/stream');
     const wsUrl = `${baseStreamUrl}?meetingId=${encodeURIComponent(
       this.meetingId!
-    )}&token=${encodeURIComponent(this.streamToken!)}`;
+    )}&token=${encodeURIComponent(this.streamToken)}`;
 
     return new Promise((resolve) => {
       try {
@@ -111,12 +176,16 @@ export class StreamClient {
 
             if (msg.type === 'ready') {
               this.isReadyForFrames = true;
+              this.lastAuthErrorCode = null;
+              this.hasAttemptedAuthRefresh = false;
               this.setConnectionState('live');
               this.replayBufferedFrames();
               resolve();
             } else if (msg.type === 'status') {
               if (msg.status === 'resumed') {
                 this.isReadyForFrames = true;
+                this.lastAuthErrorCode = null;
+                this.hasAttemptedAuthRefresh = false;
                 this.setConnectionState('live');
                 this.replayBufferedFrames();
                 resolve();
@@ -128,7 +197,22 @@ export class StreamClient {
               this.callbacks.onMoment?.(msg.moment);
             } else if (msg.type === 'latency') {
               this.callbacks.onLatency?.(msg.latencyMs, msg);
+            } else if (msg.type === 'speaker_new') {
+              this.callbacks.onSpeakerNew?.({
+                speaker: msg.speaker,
+                triggeringSegmentId: msg.triggeringSegmentId,
+                quote: msg.quote
+              });
+            } else if (msg.type === 'speaker_updated') {
+              this.callbacks.onSpeakerUpdated?.(msg.speakers);
             } else if (msg.type === 'error') {
+              if (
+                msg.code === 'INVALID_TOKEN' ||
+                msg.code === 'UNAUTHORIZED' ||
+                msg.code === 'RATE_LIMIT_EXCEEDED'
+              ) {
+                this.lastAuthErrorCode = msg.code;
+              }
               this.callbacks.onError?.(new Error(msg.message));
             }
           }
@@ -137,18 +221,39 @@ export class StreamClient {
         }
       };
 
-      this.ws.onerror = (err) => {
+      this.ws.onerror = () => {
         const error = new Error('WebSocket connection error');
         this.callbacks.onError?.(error);
       };
 
       this.ws.onclose = (event) => {
         this.isReadyForFrames = false;
+        const isAuthFailure =
+          this.lastAuthErrorCode === 'INVALID_TOKEN' ||
+          this.lastAuthErrorCode === 'UNAUTHORIZED' ||
+          event.code === 1008;
+
         if (!this.isExplicitlyClosed) {
-          // Unexpected disconnect: trigger exponential backoff reconnection
-          this.handleSocketFailure(
-            new Error(`Socket closed unexpectedly (code: ${event.code})`)
-          );
+          if (this.lastAuthErrorCode === 'RATE_LIMIT_EXCEEDED') {
+            this.isExplicitlyClosed = true;
+            this.setConnectionState('closed');
+          } else if (isAuthFailure) {
+            if (this.callbacks.onRefreshToken && !this.hasAttemptedAuthRefresh) {
+              this.hasAttemptedAuthRefresh = true;
+              this.streamToken = null;
+              this.handleSocketFailure(
+                new Error(`Stream authentication failed (code: ${event.code}), refreshing token`)
+              );
+            } else {
+              this.isExplicitlyClosed = true;
+              this.setConnectionState('closed');
+            }
+          } else {
+            // Unexpected disconnect: trigger exponential backoff reconnection
+            this.handleSocketFailure(
+              new Error(`Socket closed unexpectedly (code: ${event.code})`)
+            );
+          }
         } else {
           this.setConnectionState('closed');
         }
