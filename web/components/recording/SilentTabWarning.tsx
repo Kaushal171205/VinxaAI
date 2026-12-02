@@ -1,84 +1,71 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 
 interface SilentTabWarningProps {
   micLevel: number;
   tabLevel: number;
-  onReshareTab?: () => void;
+  isActive?: boolean;
 }
 
+/**
+ * Monitors tab audio RMS level during recording.
+ * Displays a gentle "No meeting audio detected" hint if tab RMS stays ~0 for >8s,
+ * and clears automatically when tab audio returns.
+ */
 export function SilentTabWarning({
-  micLevel,
   tabLevel,
-  onReshareTab
+  isActive = true
 }: SilentTabWarningProps) {
-  const [showWarning, setShowWarning] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
-  const silentStartTimeRef = useRef<number | null>(null);
+  const [showSilentWarning, setShowSilentWarning] = useState(false);
+  const silentStartRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (dismissed) return;
+    if (!isActive) {
+      silentStartRef.current = null;
+      setShowSilentWarning(false);
+      return;
+    }
 
-    // Mic is active (someone is speaking) while Tab audio is virtually zero
-    const micActive = micLevel > 0.03;
-    const tabSilent = tabLevel < 0.005;
-
-    if (micActive && tabSilent) {
-      if (silentStartTimeRef.current === null) {
-        silentStartTimeRef.current = Date.now();
-      } else {
-        const elapsedSec = (Date.now() - silentStartTimeRef.current) / 1000;
-        if (elapsedSec >= 20 && !showWarning) {
-          setShowWarning(true);
-        }
+    const isTabSilent = tabLevel < 0.002;
+    if (isTabSilent) {
+      if (silentStartRef.current === null) {
+        silentStartRef.current = Date.now();
       }
     } else {
-      // If tab audio has sound, reset the timer
-      if (tabLevel >= 0.005) {
-        silentStartTimeRef.current = null;
-        if (showWarning) {
-          setShowWarning(false);
-        }
-      }
+      silentStartRef.current = null;
+      setShowSilentWarning(false);
     }
-  }, [micLevel, tabLevel, showWarning, dismissed]);
 
-  if (!showWarning || dismissed) return null;
+    const timer = setInterval(() => {
+      if (silentStartRef.current !== null && Date.now() - silentStartRef.current > 8000) {
+        setShowSilentWarning(true);
+      }
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [tabLevel, isActive]);
+
+  if (!showSilentWarning) return null;
 
   return (
     <div
-      role="alert"
-      className="bg-amber-950/80 border-b border-amber-600/50 px-4 py-2.5 text-amber-200 flex items-center justify-between shadow-lg text-sm transition-all"
+      role="status"
+      className="bg-amber-950/60 border-b border-amber-700/60 px-6 py-2 flex items-center justify-between text-xs md:text-sm text-amber-200"
     >
-      <div className="flex items-center space-x-3">
-        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-500/20 text-amber-400 font-bold">
-          !
-        </span>
-        <div>
-          <span className="font-semibold text-amber-100">Meeting audio appears silent.</span>{' '}
-          <span className="text-amber-200/90">
-            If other participants are speaking, ensure &quot;Also share tab audio&quot; was ticked in the Chrome share dialog.
-          </span>
-        </div>
-      </div>
-      <div className="flex items-center space-x-2">
-        {onReshareTab && (
-          <button
-            onClick={onReshareTab}
-            className="px-2.5 py-1 text-xs font-semibold rounded bg-amber-600 hover:bg-amber-500 text-neutral-950 transition-colors"
-          >
-            Re-share Tab
-          </button>
-        )}
-        <button
-          onClick={() => setDismissed(true)}
-          className="px-2 py-1 text-xs text-amber-400 hover:text-amber-100 transition-colors"
-          aria-label="Dismiss warning"
-        >
-          Dismiss
-        </button>
-      </div>
+      <span>
+        No meeting audio detected — make sure &ldquo;Share tab audio&rdquo; or &ldquo;Share system audio&rdquo; is enabled.
+      </span>
+      <button
+        type="button"
+        onClick={() => {
+          silentStartRef.current = Date.now();
+          setShowSilentWarning(false);
+        }}
+        className="text-amber-400 hover:text-white text-xs font-semibold ml-4"
+      >
+        Dismiss
+      </button>
     </div>
   );
 }

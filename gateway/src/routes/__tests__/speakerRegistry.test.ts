@@ -180,6 +180,7 @@ describe('Gate M1: Speaker Registry API & Public Share Integration', () => {
       roster: [],
       lastTabSpeakerId: null,
       pendingAfterGap: false,
+      lastFrameTMs: { mic: -1, tab: -1 },
       checkedSplitSpeakers: new Set(),
       nameSuggestionTimer: null,
       pendingSegments: [],

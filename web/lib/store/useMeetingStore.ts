@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import {
   TranscriptEvent,
   Moment,
+  GapSegment,
   AudioChannel,
   SpeakerId,
   SpeakerRecord,
@@ -17,6 +18,7 @@ export interface PendingNamePrompt {
   speakerId: SpeakerId;
   quote: string;
   triggeringSegmentId: string;
+  afterGap?: boolean;
 }
 
 export interface SpeakerSuggestion {
@@ -54,6 +56,7 @@ export interface MeetingState {
   connectionState: ConnectionState;
   segments: TranscriptEvent[];
   moments: Moment[];
+  gaps: GapSegment[];
 
   speakers: Record<string, SpeakerRecord>;
   segmentSpeakerOverrides: Record<string, SpeakerId | null>;
@@ -85,6 +88,7 @@ export interface MeetingState {
   setConnectionState: (state: ConnectionState) => void;
   upsertTranscript: (event: TranscriptEvent) => void;
   addMoment: (moment: Moment) => void;
+  addGap: (gap: GapSegment) => void;
   setLatency: (latencyMs: number, details?: { p50?: number; p95?: number }) => void;
   setSpeakerOverride: (original: string, override: string) => void;
   setSpeakers: (speakersList: SpeakerRecord[]) => void;
@@ -138,6 +142,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
   connectionState: 'closed',
   segments: [],
   moments: [],
+  gaps: [],
 
   speakers: {},
   segmentSpeakerOverrides: {},
@@ -199,6 +204,11 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       moments: [...state.moments, moment].sort((a, b) => a.atMs - b.atMs)
     })),
 
+  addGap: (gap) =>
+    set((state) => ({
+      gaps: [...state.gaps, gap].sort((a, b) => a.startMs - b.startMs)
+    })),
+
   setLatency: (latencyMs, latencyDetails) => set({ latencyMs, latencyDetails }),
 
   setSpeakerOverride: (original, override) =>
@@ -252,11 +262,18 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
         return { speakers: nextSpeakers };
       }
 
+      const hadRecentTabGap = state.gaps.some(
+        (g) =>
+          g.endMs - g.startMs > 3000 &&
+          speaker.firstSeenMs >= g.endMs &&
+          speaker.firstSeenMs - g.endMs <= 10_000
+      );
+
       return {
         speakers: nextSpeakers,
         pendingNamePrompts: [
           ...state.pendingNamePrompts,
-          { speakerId: speaker.id, triggeringSegmentId, quote }
+          { speakerId: speaker.id, triggeringSegmentId, quote, afterGap: hadRecentTabGap }
         ]
       };
     }),
@@ -593,6 +610,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       connectionState: 'closed',
       segments: [],
       moments: [],
+      gaps: [],
       speakers: {},
       segmentSpeakerOverrides: {},
       editStack: [],

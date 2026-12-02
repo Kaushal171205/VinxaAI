@@ -104,4 +104,46 @@ describe('StreamClient Ring Buffer & State Management', () => {
     expect(client.getConnectionState()).toBe('closed');
     expect(onError).toHaveBeenCalled();
   });
+
+  it('deduplicates replayed ring-buffer frames by (channel, tMs)', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const validToken = makeJwt(nowSec + 3600);
+    const sentFrames: ArrayBuffer[] = [];
+
+    class MockWebSocket {
+      static OPEN = 1;
+      readyState = 1;
+      binaryType = 'blob';
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: ((ev: { code: number }) => void) | null = null;
+
+      constructor() {
+        queueMicrotask(() => {
+          this.onopen?.();
+          this.onmessage?.({ data: JSON.stringify({ type: 'ready', meetingId: 'm1' }) });
+        });
+      }
+
+      send(data: unknown) {
+        if (data instanceof ArrayBuffer) {
+          sentFrames.push(data);
+        }
+      }
+      close() {}
+    }
+
+    vi.stubGlobal('WebSocket', MockWebSocket);
+
+    const client = new StreamClient({});
+    await client.connect('m1', validToken);
+
+    const pcm = new ArrayBuffer(3200);
+    client.sendFrame('tab', 100, pcm);
+    client.sendFrame('tab', 100, pcm); // duplicate tMs must be dropped
+    client.sendFrame('tab', 200, pcm);
+
+    expect(sentFrames.length).toBe(2);
+  });
 });

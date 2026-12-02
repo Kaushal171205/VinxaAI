@@ -241,6 +241,19 @@ export async function registerStreamHandler(fastify: FastifyInstance): Promise<v
 
           const decoded = decodeFrame(raw);
 
+          // Deduplicate replayed ring-buffer frames by (channel, tMs)
+          if (decoded.tMs <= session.lastFrameTMs[decoded.channel]) {
+            return;
+          }
+          if (
+            decoded.channel === 'tab' &&
+            session.lastFrameTMs.tab >= 0 &&
+            decoded.tMs - session.lastFrameTMs.tab > 3000
+          ) {
+            session.pendingAfterGap = true;
+          }
+          session.lastFrameTMs[decoded.channel] = decoded.tMs;
+
           // Normalise to Node.js Buffer for downstream STT adapters
           const pcmBuffer = Buffer.isBuffer(decoded.pcm)
             ? decoded.pcm

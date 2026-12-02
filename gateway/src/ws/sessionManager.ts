@@ -29,6 +29,7 @@ export interface ActiveSession {
   roster: string[];
   lastTabSpeakerId: SpeakerId | null;
   pendingAfterGap: boolean;
+  lastFrameTMs: Record<AudioChannel, number>;
   checkedSplitSpeakers: Set<SpeakerId>;
   nameSuggestionTimer: NodeJS.Timeout | null;
   pendingSegments: Array<{
@@ -166,6 +167,7 @@ export class SessionManager {
       roster,
       lastTabSpeakerId: null,
       pendingAfterGap: false,
+      lastFrameTMs: { mic: -1, tab: -1 },
       checkedSplitSpeakers: new Set(),
       nameSuggestionTimer: null,
       pendingSegments: [],

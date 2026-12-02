@@ -61,6 +61,7 @@ describe('StreamHandler WebSocket text/binary framing', () => {
         roster: [],
         lastTabSpeakerId: null,
         pendingAfterGap: false,
+        lastFrameTMs: { mic: -1, tab: -1 },
         checkedSplitSpeakers: new Set(),
         nameSuggestionTimer: null,
         pendingSegments: [],

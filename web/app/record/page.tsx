@@ -33,6 +33,8 @@ export default function RecordPage() {
   const [isPreflightOpen, setIsPreflightOpen] = useState(false);
   const [isMiniWindowOpen, setIsMiniWindowOpen] = useState(false);
   const [isPreStopReviewOpen, setIsPreStopReviewOpen] = useState(false);
+  const [micDisconnectedAtMs, setMicDisconnectedAtMs] = useState<number | null>(null);
+  const [tabDisconnectedAtMs, setTabDisconnectedAtMs] = useState<number | null>(null);
   const [highlightedTimeMs, setHighlightedTimeMs] = useState<number | null>(null);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -231,11 +233,33 @@ export default function RecordPage() {
         roster: Array.isArray(roster) ? roster : rosterList
       });
 
-      // 2. Capture Microphone
+      // 2. Capture Microphone & monitor disconnect / devicechange
       const micStream = await captureMic();
+      const micTrack = micStream.getAudioTracks()[0];
+      const markMicLost = () => {
+        if (pipelineRef.current?.isRecording()) {
+          const atMs = startTimeRef.current ? Date.now() - startTimeRef.current : 0;
+          setMicDisconnectedAtMs((prev) => prev ?? atMs);
+        }
+      };
+      micTrack?.addEventListener('ended', markMicLost, { once: true });
+      if (typeof navigator !== 'undefined' && navigator.mediaDevices) {
+        navigator.mediaDevices.addEventListener('devicechange', () => {
+          if (micTrack?.readyState === 'ended') {
+            markMicLost();
+          }
+        });
+      }
 
-      // 3. Capture Tab Audio
-      const { stream: tabStream } = await captureTab();
+      // 3. Capture Tab Audio & monitor share ended
+      const { stream: tabStream } = await captureTab({
+        onEnded: () => {
+          if (pipelineRef.current?.isRecording()) {
+            const atMs = startTimeRef.current ? Date.now() - startTimeRef.current : 0;
+            setTabDisconnectedAtMs((prev) => prev ?? atMs);
+          }
+        }
+      });
 
       // 4. Initialize StreamClient
       const streamClient = new StreamClient({
@@ -328,6 +352,68 @@ export default function RecordPage() {
       handleCleanTeardown();
     }
   };
+
+  const handleReconnectMic = useCallback(async () => {
+    if (!pipelineRef.current) return;
+    try {
+      const newMicStream = await captureMic();
+      const newTrack = newMicStream.getAudioTracks()[0];
+      newTrack?.addEventListener(
+        'ended',
+        () => {
+          if (pipelineRef.current?.isRecording()) {
+            const atMs = startTimeRef.current ? Date.now() - startTimeRef.current : 0;
+            setMicDisconnectedAtMs((prev) => prev ?? atMs);
+          }
+        },
+        { once: true }
+      );
+      await pipelineRef.current.replaceMicStream(newMicStream);
+      const nowMs = startTimeRef.current ? Date.now() - startTimeRef.current : 0;
+      if (micDisconnectedAtMs !== null) {
+        store.addGap({
+          id: `gap-mic-${Date.now()}`,
+          type: 'gap',
+          startMs: micDisconnectedAtMs,
+          endMs: Math.max(micDisconnectedAtMs, nowMs),
+          reason: 'mic_disconnected'
+        });
+      }
+      setMicDisconnectedAtMs(null);
+      setToastMessage('Microphone reconnected');
+    } catch (err) {
+      setToastMessage(err instanceof Error ? err.message : 'Failed to reconnect microphone');
+    }
+  }, [micDisconnectedAtMs, store]);
+
+  const handleReconnectTab = useCallback(async () => {
+    if (!pipelineRef.current) return;
+    try {
+      const { stream: newTabStream } = await captureTab({
+        onEnded: () => {
+          if (pipelineRef.current?.isRecording()) {
+            const atMs = startTimeRef.current ? Date.now() - startTimeRef.current : 0;
+            setTabDisconnectedAtMs((prev) => prev ?? atMs);
+          }
+        }
+      });
+      await pipelineRef.current.replaceTabStream(newTabStream);
+      const nowMs = startTimeRef.current ? Date.now() - startTimeRef.current : 0;
+      if (tabDisconnectedAtMs !== null) {
+        store.addGap({
+          id: `gap-tab-${Date.now()}`,
+          type: 'gap',
+          startMs: tabDisconnectedAtMs,
+          endMs: Math.max(tabDisconnectedAtMs, nowMs),
+          reason: 'tab_share_ended'
+        });
+      }
+      setTabDisconnectedAtMs(null);
+      setToastMessage('Tab audio reconnected');
+    } catch (err) {
+      setToastMessage(err instanceof Error ? err.message : 'Failed to reconnect tab audio');
+    }
+  }, [tabDisconnectedAtMs, store]);
 
   // Speaker control handlers (optimistic + rollback + toast)
   const handleRenameSpeaker = useCallback(
@@ -572,15 +658,43 @@ export default function RecordPage() {
             onStop={handleStopRecording}
           />
 
-          {/* Warning Banner if tab audio goes silent > 20s while mic is active */}
+          {/* Warning Banner if tab audio goes silent > 8s */}
           <SilentTabWarning
             micLevel={store.micLevel}
             tabLevel={store.tabLevel}
           />
 
-          {/* Transcript View: memoized lines, speaker color chips, popover actions, auto-scroll */}
+          {/* Mic / Tab Disconnect Recovery Banners */}
+          {micDisconnectedAtMs !== null && (
+            <div className="bg-rose-950/70 border-b border-rose-700/70 px-6 py-2.5 flex items-center justify-between text-xs md:text-sm text-rose-100">
+              <span>Mic disconnected, reconnect?</span>
+              <button
+                type="button"
+                onClick={handleReconnectMic}
+                className="px-3.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+              >
+                Reconnect Mic
+              </button>
+            </div>
+          )}
+
+          {tabDisconnectedAtMs !== null && (
+            <div className="bg-amber-950/70 border-b border-amber-700/70 px-6 py-2.5 flex items-center justify-between text-xs md:text-sm text-amber-100">
+              <span>Tab sharing ended — audio from other participants is paused.</span>
+              <button
+                type="button"
+                onClick={handleReconnectTab}
+                className="px-3.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold"
+              >
+                Share the tab again
+              </button>
+            </div>
+          )}
+
+          {/* Transcript View: memoized lines, gaps, speaker color chips, popover actions, auto-scroll */}
           <TranscriptView
             lines={resolvedLines}
+            gaps={store.gaps}
             speakers={store.speakers}
             canUndo={store.editStack.length > 0}
             onRenameSpeaker={handleRenameSpeaker}

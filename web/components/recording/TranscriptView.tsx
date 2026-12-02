@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { SpeakerId, SpeakerRecord, resolveSpeaker } from '@wrapup/shared';
+import { GapSegment, SpeakerId, SpeakerRecord, resolveSpeaker } from '@wrapup/shared';
 import { ResolvedTranscriptLine } from '../../lib/store/useMeetingStore';
 import { TranscriptLine } from './TranscriptLine';
 
 interface TranscriptViewProps {
   lines: ResolvedTranscriptLine[];
+  gaps?: GapSegment[];
   speakers: Record<string, SpeakerRecord>;
   canUndo: boolean;
   onRenameSpeaker: (speakerId: SpeakerId, newName: string) => void;
@@ -21,6 +22,7 @@ type PopoverMode = 'menu' | 'rename' | 'merge' | 'reassign';
 
 export function TranscriptView({
   lines,
+  gaps = [],
   speakers,
   canUndo,
   onRenameSpeaker,
@@ -122,7 +124,7 @@ export function TranscriptView({
         aria-label="Live meeting transcript feed"
         className="flex-1 overflow-y-auto px-6 py-6 space-y-3 focus:outline-none"
       >
-        {lines.length === 0 ? (
+        {lines.length === 0 && gaps.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-64 text-neutral-500 space-y-3">
             <div className="w-10 h-10 rounded-full border border-neutral-800 flex items-center justify-center animate-pulse">
               <span className="w-2.5 h-2.5 rounded-full bg-neutral-600" />
@@ -133,24 +135,48 @@ export function TranscriptView({
             </p>
           </div>
         ) : (
-          lines.map((line) => (
-            <TranscriptLine
-              key={line.id}
-              id={line.id}
-              startMs={line.startMs}
-              text={line.text}
-              isFinal={line.isFinal}
-              canonicalSpeakerId={line.canonicalSpeakerId}
-              displayName={line.displayName}
-              colorIndex={line.colorIndex}
-              isTargetHighlight={
-                Boolean(highlightedTimeMs) &&
-                Math.abs(line.startMs - (highlightedTimeMs ?? 0)) < 3000
+          [
+            ...lines.map((l) => ({ kind: 'line' as const, sortMs: l.startMs, line: l })),
+            ...gaps.map((g) => ({ kind: 'gap' as const, sortMs: g.startMs, gap: g }))
+          ]
+            .sort((a, b) => a.sortMs - b.sortMs)
+            .map((item) => {
+              if (item.kind === 'gap') {
+                const fmt = (ms: number) => {
+                  const sec = Math.floor(ms / 1000);
+                  return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+                };
+                return (
+                  <div
+                    key={item.gap.id}
+                    className="flex items-center justify-center py-1.5 text-xs font-mono text-neutral-500 select-none"
+                  >
+                    <span className="px-3 py-0.5 rounded-full bg-neutral-900 border border-neutral-800">
+                      [audio interrupted {fmt(item.gap.startMs)}-{fmt(item.gap.endMs)}]
+                    </span>
+                  </div>
+                );
               }
-              onOpenPopover={handleOpenPopover}
-              onRender={onLineRender}
-            />
-          ))
+              const line = item.line;
+              return (
+                <TranscriptLine
+                  key={line.id}
+                  id={line.id}
+                  startMs={line.startMs}
+                  text={line.text}
+                  isFinal={line.isFinal}
+                  canonicalSpeakerId={line.canonicalSpeakerId}
+                  displayName={line.displayName}
+                  colorIndex={line.colorIndex}
+                  isTargetHighlight={
+                    Boolean(highlightedTimeMs) &&
+                    Math.abs(line.startMs - (highlightedTimeMs ?? 0)) < 3000
+                  }
+                  onOpenPopover={handleOpenPopover}
+                  onRender={onLineRender}
+                />
+              );
+            })
         )}
       </div>
 

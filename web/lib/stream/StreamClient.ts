@@ -71,6 +71,8 @@ export class StreamClient {
   // Ring buffer holding last ~10 seconds of audio frames (~200 frames @ 10fps per channel)
   private readonly RING_BUFFER_MAX_SIZE = 200;
   private ringBuffer: BufferedAudioFrame[] = [];
+  private lastSentTMs: Record<AudioChannel, number> = { mic: -1, tab: -1 };
+  private seenReplayKeys = new Set<string>();
 
   // Reconnection backoff: 500ms to 5000ms
   private isExplicitlyClosed = false;
@@ -299,6 +301,11 @@ export class StreamClient {
    * Maintains a ring buffer of the last ~10s of audio and transmits to gateway.
    */
   sendFrame(channel: AudioChannel, tMs: number, pcm: ArrayBuffer): void {
+    // Dedupe duplicate frames by (channel, tMs)
+    if (tMs <= this.lastSentTMs[channel]) {
+      return;
+    }
+
     // 1. Maintain in ring buffer
     this.ringBuffer.push({ channel, tMs, pcm: pcm.slice(0) });
     if (this.ringBuffer.length > this.RING_BUFFER_MAX_SIZE) {
@@ -307,6 +314,8 @@ export class StreamClient {
 
     // 2. If socket is open and ready, transmit binary frame
     if (this.ws && this.ws.readyState === WebSocket.OPEN && this.isReadyForFrames) {
+      this.lastSentTMs[channel] = tMs;
+      this.seenReplayKeys.add(`${channel}:${tMs}`);
       const binaryFrame = encodeFrame(channel, tMs, pcm);
       this.ws.send(binaryFrame);
     }
@@ -314,6 +323,7 @@ export class StreamClient {
 
   /**
    * Replays buffered frames on reconnection before switching back to live stream.
+   * Deduplicates by (channel, tMs) so replayed frames never duplicate words.
    */
   private replayBufferedFrames(): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.isReadyForFrames) {
@@ -321,8 +331,17 @@ export class StreamClient {
     }
 
     if (this.ringBuffer.length > 0) {
-      console.log(`[StreamClient] Replaying ${this.ringBuffer.length} buffered frames after reconnect.`);
+      const replayedBatchKeys = new Set<string>();
       for (const item of this.ringBuffer) {
+        const key = `${item.channel}:${item.tMs}`;
+        if (replayedBatchKeys.has(key) || this.seenReplayKeys.has(key)) {
+          continue;
+        }
+        replayedBatchKeys.add(key);
+        this.seenReplayKeys.add(key);
+        if (item.tMs > this.lastSentTMs[item.channel]) {
+          this.lastSentTMs[item.channel] = item.tMs;
+        }
         const binaryFrame = encodeFrame(item.channel, item.tMs, item.pcm);
         this.ws.send(binaryFrame);
       }

@@ -73,6 +73,19 @@ export const MomentSchema = z.object({
 export type Moment = z.infer<typeof MomentSchema>;
 
 /**
+ * Audio interruption gap marker (excluded from speaker tracking & LLM fabrication)
+ */
+export const GapSegmentSchema = z.object({
+  id: z.string(),
+  type: z.literal('gap'),
+  startMs: z.number().int().nonnegative(),
+  endMs: z.number().int().nonnegative(),
+  reason: z.string()
+});
+
+export type GapSegment = z.infer<typeof GapSegmentSchema>;
+
+/**
  * Extracted Decision
  */
 export const DecisionSchema = z.object({

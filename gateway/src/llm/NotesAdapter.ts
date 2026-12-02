@@ -35,7 +35,8 @@ function formatTime(ms: number): string {
  */
 export function buildNotesSpeakerContext(
   lines: TranscriptLineForNotes[],
-  speakers: SpeakerRecord[]
+  speakers: SpeakerRecord[],
+  gaps: Array<{ startMs: number; endMs: number }> = []
 ): {
   speakerMap: Record<string, string>;
   nameToSpeakerId: Map<string, SpeakerId>;
@@ -44,20 +45,32 @@ export function buildNotesSpeakerContext(
   const speakerMap: Record<string, string> = {};
   const nameToSpeakerId = new Map<string, SpeakerId>();
 
-  const formattedLines = lines.map((line) => {
+  const entries: Array<{ sortMs: number; text: string }> = lines.map((line) => {
     const resolved = resolveSpeaker(
       { speakerId: line.speakerId, segmentSpeakerOverride: line.segmentSpeakerOverride },
       speakers
     );
     speakerMap[resolved.canonicalId] = resolved.displayName;
     nameToSpeakerId.set(resolved.displayName, resolved.canonicalId);
-    return `[${formatTime(line.startMs)}] ${resolved.displayName}: ${line.text}`;
+    return {
+      sortMs: line.startMs,
+      text: `[${formatTime(line.startMs)}] ${resolved.displayName}: ${line.text}`
+    };
   });
+
+  for (const g of gaps) {
+    entries.push({
+      sortMs: g.startMs,
+      text: `[${formatTime(g.startMs)}-${formatTime(g.endMs)}] [audio interrupted]`
+    });
+  }
+
+  entries.sort((a, b) => a.sortMs - b.sortMs);
 
   return {
     speakerMap,
     nameToSpeakerId,
-    formattedTranscript: formattedLines.join('\n')
+    formattedTranscript: entries.map((e) => e.text).join('\n')
   };
 }
 

@@ -131,6 +131,53 @@ export class AudioPipeline {
   }
 
   /**
+   * Hot-swaps the microphone stream into the existing AudioWorkletNode and AudioContext,
+   * preserving tMs continuity and the active meeting session.
+   */
+  async replaceMicStream(newMicStream: MediaStream): Promise<void> {
+    if (!this.audioContext || !this.micWorklet || !this.silentGain) {
+      throw new Error('AudioPipeline is not running.');
+    }
+    if (this.audioContext.state === 'suspended') {
+      await this.audioContext.resume();
+    }
+    if (this.micSource) {
+      this.micSource.disconnect();
+    }
+    if (this.micStream) {
+      this.micStream.getTracks().forEach((t) => t.stop());
+    }
+    this.micStream = newMicStream;
+    this.micSource = this.audioContext.createMediaStreamSource(newMicStream);
+    this.micSource.connect(this.micWorklet);
+    this.micSource.connect(this.silentGain);
+    this.setMicMuted(this.isMicMuted);
+  }
+
+  /**
+   * Hot-swaps the tab audio stream into the existing AudioWorkletNode and AudioContext,
+   * preserving tMs continuity and the active meeting session.
+   */
+  async replaceTabStream(newTabStream: MediaStream): Promise<void> {
+    if (!this.audioContext || !this.tabWorklet || !this.silentGain) {
+      throw new Error('AudioPipeline is not running.');
+    }
+    if (this.audioContext.state === 'suspended') {
+      await this.audioContext.resume();
+    }
+    if (this.tabSource) {
+      this.tabSource.disconnect();
+    }
+    if (this.tabStream) {
+      this.tabStream.getTracks().forEach((t) => t.stop());
+    }
+    this.tabStream = newTabStream;
+    this.tabSource = this.audioContext.createMediaStreamSource(newTabStream);
+    this.tabSource.connect(this.tabWorklet);
+    this.tabSource.connect(this.silentGain);
+  }
+
+  /**
    * Sets microphone mute state. When muted, mic track is disabled, level emits 0,
    * and no audio frames are forwarded to the STT session.
    */

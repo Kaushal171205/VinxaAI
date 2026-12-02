@@ -283,7 +283,11 @@ export function NamePromptCard({
               {fallbackLabel}
             </span>
             <span className="text-sm font-bold text-white">
-              {isRosterFull ? 'Is this someone you already named?' : 'New voice detected'}
+              {currentPrompt.afterGap
+                ? 'A new voice appeared after an audio dropout. Same person as before?'
+                : isRosterFull
+                  ? 'Is this someone you already named?'
+                  : 'New voice detected'}
             </span>
           </div>
           <p className="text-sm md:text-base text-neutral-300 italic truncate">
