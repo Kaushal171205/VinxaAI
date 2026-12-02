@@ -8,6 +8,20 @@
       "when": 1795806233335,
       "tag": "0000_loose_kang",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796222400000,
+      "tag": "0001_speaker_model",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796226000000,
+      "tag": "0002_meeting_roster",
+      "breakpoints": true
     }
   ]
 }

@@ -1,9 +1,17 @@
 import { FastifyInstance } from 'fastify';
 import jwt from 'jsonwebtoken';
-import { decodeFrame, ServerMessage } from '@wrapup/shared';
+import { decodeFrame, ServerMessage, ClientMessageSchema, SpeakerId } from '@wrapup/shared';
 import { config } from '../config.js';
 import { sessionManager } from './sessionManager.js';
 import { addMoment, renameSpeakerInSegments } from '../db/repos/index.js';
+import {
+  renameMeetingSpeaker,
+  mergeMeetingSpeakers,
+  unmergeMeetingSpeaker,
+  reassignMeetingSegments,
+  undoLastSpeakerEdit,
+  SpeakerServiceError
+} from '../diarization/speakerService.js';
 
 interface StreamQuery {
   meetingId?: string;
@@ -103,12 +111,13 @@ export async function registerStreamHandler(fastify: FastifyInstance): Promise<v
       }
 
       // 4. Handle incoming audio frames and control messages
-      socket.on('message', async (raw: Buffer | string) => {
+      socket.on('message', async (raw: Buffer | string, isBinary?: boolean) => {
         try {
-          if (typeof raw === 'string') {
+          if (isBinary === false || typeof raw === 'string') {
             // ── Text / JSON control messages ────────────────────────────────────
+            const textPayload = typeof raw === 'string' ? raw : raw.toString('utf-8');
             try {
-              const msg = JSON.parse(raw);
+              const msg = JSON.parse(textPayload);
 
               if (msg.type === 'start') {
                 // Client sends this immediately after the WS handshake completes,
@@ -124,8 +133,9 @@ export async function registerStreamHandler(fastify: FastifyInstance): Promise<v
 
                 session.userName = startUserName;
                 session.language = startLanguage;
-                // Propagate into the Timeline so mic segments get the right label.
+                // Propagate into the Timeline and SpeakerTracker so mic segments get the right label.
                 session.timeline.userName = startUserName;
+                session.speakerTracker.setUserName(startUserName);
 
                 fastify.log.info(
                   { meetingId, userName: startUserName, language: startLanguage },
@@ -159,6 +169,49 @@ export async function registerStreamHandler(fastify: FastifyInstance): Promise<v
                 ) {
                   sessionManager.renameSpeaker(meetingId, oldName, newName);
                   await renameSpeakerInSegments(meetingId, oldName, newName);
+                }
+              } else {
+                const parsed = ClientMessageSchema.safeParse(msg);
+                if (parsed.success) {
+                  try {
+                    const m = parsed.data;
+                    if (m.type === 'speaker_rename') {
+                      await renameMeetingSpeaker({
+                        meetingId,
+                        speakerId: m.speakerId,
+                        name: m.displayName ?? ''
+                      });
+                    } else if (m.type === 'speaker_merge') {
+                      await mergeMeetingSpeakers({
+                        meetingId,
+                        from: m.sourceId,
+                        into: m.targetId
+                      });
+                    } else if (m.type === 'speaker_unmerge') {
+                      await unmergeMeetingSpeaker({
+                        meetingId,
+                        from: m.speakerId
+                      });
+                    } else if (m.type === 'speaker_reassign') {
+                      await reassignMeetingSegments({
+                        meetingId,
+                        segmentIds: m.segmentIds,
+                        toSpeakerId: m.targetSpeakerId as SpeakerId
+                      });
+                    } else if (m.type === 'speaker_undo') {
+                      await undoLastSpeakerEdit(meetingId);
+                    }
+                  } catch (svcErr) {
+                    if (svcErr instanceof SpeakerServiceError) {
+                      socket.send(
+                        JSON.stringify({
+                          type: 'error',
+                          code: svcErr.code,
+                          message: svcErr.message
+                        } satisfies ServerMessage)
+                      );
+                    }
+                  }
                 }
               }
             } catch {
@@ -214,7 +267,7 @@ export async function registerStreamHandler(fastify: FastifyInstance): Promise<v
 
       socket.on('close', (code, reason) => {
         fastify.log.info({ meetingId, code, reason: reason.toString() }, 'Client socket closed');
-        sessionManager.handleSocketDisconnect(meetingId);
+        sessionManager.handleSocketDisconnect(meetingId, socket);
       });
 
       socket.on('error', (err) => {

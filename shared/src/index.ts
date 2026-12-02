@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  SpeakerIdSchema,
+  SpeakerRecordSchema
+} from './speaker.js';
 
 /**
  * Audio channels captured by WrapUp
@@ -12,6 +16,9 @@ export type AudioChannel = z.infer<typeof AudioChannelSchema>;
 export const TranscriptEventSchema = z.object({
   id: z.string(),
   speaker: z.string().default('Speaker'),
+  speakerId: SpeakerIdSchema.optional(),
+  segmentSpeakerOverride: SpeakerIdSchema.nullable().optional(),
+  speakerConfidence: z.number().min(0).max(1).optional(),
   channel: AudioChannelSchema,
   startMs: z.number().int().nonnegative(),
   endMs: z.number().int().nonnegative().optional(),
@@ -20,6 +27,23 @@ export const TranscriptEventSchema = z.object({
 });
 
 export type TranscriptEvent = z.infer<typeof TranscriptEventSchema>;
+
+/**
+ * Canonical Segment schema + type (Task D1 speaker data model)
+ */
+export const SegmentSchema = z.object({
+  id: z.string(),
+  speakerId: SpeakerIdSchema,
+  segmentSpeakerOverride: SpeakerIdSchema.nullable().optional(),
+  speakerConfidence: z.number().min(0).max(1).optional(),
+  channel: AudioChannelSchema,
+  startMs: z.number().int().nonnegative(),
+  endMs: z.number().int().nonnegative().optional(),
+  text: z.string(),
+  isFinal: z.boolean()
+});
+
+export type Segment = z.infer<typeof SegmentSchema>;
 
 /**
  * Legacy alias for Phase 0 compatibility
@@ -65,6 +89,7 @@ export type Decision = z.infer<typeof DecisionSchema>;
 export const ActionItemSchema = z.object({
   task: z.string().min(1, 'Task description cannot be empty'),
   owner: z.string().nullable().default(null),
+  ownerSpeakerId: SpeakerIdSchema.nullable().optional(),
   due: z.string().nullable().default(null),
   atMs: z.number().int().nonnegative(),
   quote: z.string().default('')
@@ -81,7 +106,9 @@ export const NotesSchema = z.object({
   keyPoints: z.array(z.string()).default([]),
   decisions: z.array(DecisionSchema).default([]),
   actionItems: z.array(ActionItemSchema).default([]),
-  openQuestions: z.array(z.string()).default([])
+  openQuestions: z.array(z.string()).default([]),
+  /** Maps SpeakerId -> name string used when notes were generated, enabling read-time resolution */
+  speakerMap: z.record(z.string()).optional()
 });
 
 export type Notes = z.infer<typeof NotesSchema>;
@@ -132,6 +159,34 @@ export const ClientSpeakerRenameMessageSchema = z.object({
   newName: z.string().min(1)
 });
 
+export const ClientD1SpeakerRenameMessageSchema = z.object({
+  type: z.literal('speaker_rename'),
+  speakerId: SpeakerIdSchema,
+  displayName: z.string().nullable()
+});
+
+export const ClientSpeakerMergeMessageSchema = z.object({
+  type: z.literal('speaker_merge'),
+  sourceId: SpeakerIdSchema,
+  targetId: SpeakerIdSchema
+});
+
+export const ClientSpeakerUnmergeMessageSchema = z.object({
+  type: z.literal('speaker_unmerge'),
+  speakerId: SpeakerIdSchema
+});
+
+export const ClientSpeakerReassignMessageSchema = z.object({
+  type: z.literal('speaker_reassign'),
+  segmentIds: z.array(z.string()).min(1),
+  targetSpeakerId: SpeakerIdSchema
+});
+
+export const ClientSpeakerUndoMessageSchema = z.object({
+  type: z.literal('speaker_undo'),
+  editId: z.string().optional()
+});
+
 export const ClientStopMessageSchema = z.object({
   type: z.literal('stop')
 });
@@ -141,6 +196,11 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   ClientAudioControlMessageSchema,
   ClientMomentMessageSchema,
   ClientSpeakerRenameMessageSchema,
+  ClientD1SpeakerRenameMessageSchema,
+  ClientSpeakerMergeMessageSchema,
+  ClientSpeakerUnmergeMessageSchema,
+  ClientSpeakerReassignMessageSchema,
+  ClientSpeakerUndoMessageSchema,
   ClientStopMessageSchema
 ]);
 
@@ -189,6 +249,28 @@ export const ServerErrorMessageSchema = z.object({
   code: z.string().optional()
 });
 
+export const ServerSpeakerNewMessageSchema = z.object({
+  type: z.literal('speaker_new'),
+  speaker: SpeakerRecordSchema,
+  triggeringSegmentId: z.string(),
+  quote: z.string()
+});
+
+export const ServerSpeakerUpdatedMessageSchema = z.object({
+  type: z.literal('speaker_updated'),
+  speakers: z.array(SpeakerRecordSchema)
+});
+
+export const ServerSpeakerSuggestionMessageSchema = z.object({
+  type: z.literal('speaker_suggestion'),
+  kind: z.enum(['merge', 'name']),
+  speakerId: SpeakerIdSchema,
+  targetSpeakerId: SpeakerIdSchema.optional(),
+  name: z.string().optional(),
+  reason: z.string(),
+  evidenceSegmentId: z.string()
+});
+
 export const ServerMessageSchema = z.discriminatedUnion('type', [
   ServerReadyMessageSchema,
   ServerTranscriptMessageSchema,
@@ -196,7 +278,10 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
   ServerLatencyMessageSchema,
   ServerNotesReadyMessageSchema,
   ServerMomentMessageSchema,
-  ServerErrorMessageSchema
+  ServerErrorMessageSchema,
+  ServerSpeakerNewMessageSchema,
+  ServerSpeakerUpdatedMessageSchema,
+  ServerSpeakerSuggestionMessageSchema
 ]);
 
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;
@@ -209,4 +294,5 @@ export interface SpikeChecklistItem {
 }
 
 export * from './frame.js';
+export * from './speaker.js';
 

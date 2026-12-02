@@ -1,13 +1,107 @@
 import { WebSocket } from 'ws';
-import { SttProvider, SttSession, SttSessionOptions, SttResult } from './SttAdapter.js';
+import { SttProvider, SttSession, SttSessionOptions, SttResult, SttWord } from './SttAdapter.js';
 
-interface DeepgramWord {
+export interface DeepgramWord {
   word: string;
   start: number;
   end: number;
   confidence?: number;
   speaker?: number;
   punctuated_word?: string;
+}
+
+export interface SpeakerSubSegment {
+  text: string;
+  startMs: number;
+  endMs: number;
+  speakerId: number;
+  confidence?: number;
+  words: SttWord[];
+}
+
+/**
+ * Groups consecutive Deepgram words by speaker into cohesive sub-segments,
+ * preserving word timings, punctuated_word, and per-word confidence.
+ * A single Deepgram result may yield multiple sub-segments.
+ */
+export function splitBySpeaker(words: DeepgramWord[]): SpeakerSubSegment[] {
+  if (words.length === 0) return [];
+
+  const groups: Array<{ speakerId: number; words: DeepgramWord[] }> = [];
+  let currentSpeaker = words[0].speaker ?? 0;
+  let currentWords: DeepgramWord[] = [];
+
+  for (const word of words) {
+    const spk = word.speaker ?? 0;
+    if (spk === currentSpeaker) {
+      currentWords.push(word);
+    } else {
+      groups.push({ speakerId: currentSpeaker, words: currentWords });
+      currentSpeaker = spk;
+      currentWords = [word];
+    }
+  }
+  if (currentWords.length > 0) {
+    groups.push({ speakerId: currentSpeaker, words: currentWords });
+  }
+
+  const results: SpeakerSubSegment[] = [];
+  for (const group of groups) {
+    const text = group.words.map((w) => w.punctuated_word || w.word).join(' ').trim();
+    if (!text) continue;
+
+    const startMs = Math.round(group.words[0].start * 1000);
+    const endMs = Math.round(group.words[group.words.length - 1].end * 1000);
+
+    const confidences = group.words
+      .map((w) => w.confidence)
+      .filter((c): c is number => typeof c === 'number');
+    const confidence =
+      confidences.length > 0
+        ? confidences.reduce((sum, c) => sum + c, 0) / confidences.length
+        : undefined;
+
+    const mappedWords: SttWord[] = group.words.map((w) => ({
+      word: w.word,
+      punctuated_word: w.punctuated_word,
+      startMs: Math.round(w.start * 1000),
+      endMs: Math.round(w.end * 1000),
+      speaker: w.speaker,
+      confidence: w.confidence
+    }));
+
+    results.push({
+      text,
+      startMs,
+      endMs,
+      speakerId: group.speakerId,
+      confidence,
+      words: mappedWords
+    });
+  }
+
+  return results;
+}
+
+/**
+ * Returns the dominant (mode) speaker index across words in an interim result.
+ */
+export function dominantSpeaker(words: DeepgramWord[]): number | undefined {
+  if (words.length === 0) return undefined;
+  const counts = new Map<number, number>();
+  let bestSpeaker: number | undefined;
+  let bestCount = 0;
+
+  for (const w of words) {
+    if (typeof w.speaker !== 'number') continue;
+    const next = (counts.get(w.speaker) ?? 0) + 1;
+    counts.set(w.speaker, next);
+    if (next > bestCount) {
+      bestCount = next;
+      bestSpeaker = w.speaker;
+    }
+  }
+  return bestSpeaker;
 }
 
 export class DeepgramSttSession implements SttSession {
@@ -36,6 +130,12 @@ export class DeepgramSttSession implements SttSession {
     if (this.isClosed) return;
 
     const sampleRate = this.opts.sampleRate || 16000;
+    // Deepgram Live Streaming API parameters verified against official docs:
+    // - https://developers.deepgram.com/docs/live-streaming-audio (encoding, sample_rate, channels, model=nova-3)
+    // - https://developers.deepgram.com/docs/diarization (diarize=true returns word-level speaker integers on streaming)
+    // - https://developers.deepgram.com/docs/interim-results (interim_results=true)
+    // - https://developers.deepgram.com/docs/smart-format (smart_format=true, punctuate=true)
+    // - https://developers.deepgram.com/docs/endpointing (endpointing=300, utterance_end_ms=1500)
     const params = new URLSearchParams({
       model: 'nova-3',
       encoding: 'linear16',
@@ -49,7 +149,6 @@ export class DeepgramSttSession implements SttSession {
       utterance_end_ms: '1500'
     });
 
-    // nova-3 diarization: include word-level timestamps (required for speaker grouping)
     if (this.opts.diarize) {
       params.set('words', 'true');
     }
@@ -75,12 +174,10 @@ export class DeepgramSttSession implements SttSession {
       this.reconnectAttempts = 0;
       this.startKeepAlive();
 
-      // Record first connection start time
       if (!this.sessionStartWallClock) {
         this.sessionStartWallClock = Date.now();
       }
 
-      // Flush any queued audio
       while (this.audioQueue.length > 0 && this.ws?.readyState === WebSocket.OPEN) {
         const chunk = this.audioQueue.shift();
         if (chunk) this.ws.send(chunk);
@@ -95,7 +192,7 @@ export class DeepgramSttSession implements SttSession {
       this.handleSocketError(err);
     });
 
-    this.ws.on('close', (code, reason) => {
+    this.ws.on('close', (code) => {
       this.stopKeepAlive();
       if (!this.isClosed && code !== 1000 && code !== 1005) {
         this.scheduleReconnect();
@@ -115,54 +212,48 @@ export class DeepgramSttSession implements SttSession {
 
         const words: DeepgramWord[] = alt.words || [];
 
-        // If diarization is enabled and we have word-level speaker information,
-        // group consecutive words by speaker into cohesive segments
+        // Interim results: carry the speaker of their dominant word and flag unstable.
+        // Client must not show a speaker change or trigger naming prompts on interim text.
+        if (!isFinal) {
+          const startMs = Math.round((data.start ?? 0) * 1000);
+          const durationMs = Math.round((data.duration ?? 0) * 1000);
+          this.onResultCallback?.({
+            text: transcript,
+            isFinal: false,
+            isUnstable: true,
+            startMs,
+            endMs: startMs + durationMs,
+            speakerId: this.opts.diarize ? dominantSpeaker(words) : undefined,
+            confidence: alt.confidence
+          });
+          return;
+        }
+
+        // Final diarized results: group consecutive words by speaker into sub-segments
         if (this.opts.diarize && words.length > 0) {
-          const groups: Array<{ speakerId: number; words: DeepgramWord[] }> = [];
-          let currentSpeaker = words[0].speaker ?? 0;
-          let currentWords: DeepgramWord[] = [];
-
-          for (const word of words) {
-            const spk = word.speaker ?? 0;
-            if (spk === currentSpeaker) {
-              currentWords.push(word);
-            } else {
-              groups.push({ speakerId: currentSpeaker, words: currentWords });
-              currentSpeaker = spk;
-              currentWords = [word];
-            }
-          }
-          if (currentWords.length > 0) {
-            groups.push({ speakerId: currentSpeaker, words: currentWords });
-          }
-
-          for (const group of groups) {
-            const groupText = group.words.map((w) => w.punctuated_word || w.word).join(' ').trim();
-            if (!groupText) continue;
-
-            const startMs = Math.round(group.words[0].start * 1000);
-            const endMs = Math.round(group.words[group.words.length - 1].end * 1000);
-
+          const subSegments = splitBySpeaker(words);
+          for (const sub of subSegments) {
             this.onResultCallback?.({
-              text: groupText,
-              isFinal,
-              startMs,
-              endMs,
-              speakerId: group.speakerId,
-              confidence: alt.confidence
+              text: sub.text,
+              isFinal: true,
+              isUnstable: false,
+              startMs: sub.startMs,
+              endMs: sub.endMs,
+              speakerId: sub.speakerId,
+              confidence: sub.confidence ?? alt.confidence,
+              words: sub.words
             });
           }
         } else {
-          // Standard single speaker (mic or non-diarized)
+          // Non-diarized final result (e.g. mic when SHARED_MIC_MODE=false)
           const startMs = Math.round((data.start ?? 0) * 1000);
           const durationMs = Math.round((data.duration ?? 0) * 1000);
-          const endMs = startMs + durationMs;
-
           this.onResultCallback?.({
             text: transcript,
-            isFinal,
+            isFinal: true,
+            isUnstable: false,
             startMs,
-            endMs,
+            endMs: startMs + durationMs,
             confidence: alt.confidence
           });
         }
@@ -215,11 +306,8 @@ export class DeepgramSttSession implements SttSession {
 
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(pcm);
-    } else {
-      // Buffer up to 50 chunks (~5s) during brief reconnects
-      if (this.audioQueue.length < 50) {
-        this.audioQueue.push(pcm);
-      }
+    } else if (this.audioQueue.length < 50) {
+      this.audioQueue.push(pcm);
     }
   }
 

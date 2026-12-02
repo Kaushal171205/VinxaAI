@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
-import { AudioChannel, TranscriptEvent } from '@wrapup/shared';
+import { AudioChannel, SpeakerId, TranscriptEvent } from '@wrapup/shared';
 import { config } from '../config.js';
 
 export interface TimelineSegment {
   id: string;
   channel: AudioChannel;
   speaker: string;
+  resolvedSpeakerId?: SpeakerId;
+  speakerConfidence?: number;
   startMs: number;
   endMs: number;
   text: string;
@@ -217,6 +219,9 @@ export class Timeline {
     endMs?: number;
     isFinal: boolean;
     speakerId?: number;
+    resolvedSpeakerId?: SpeakerId;
+    resolvedDisplayName?: string;
+    speakerConfidence?: number;
   }): {
     accepted: boolean;
     segment?: TimelineSegment;
@@ -224,10 +229,9 @@ export class Timeline {
     reason?: string;
   } {
     const id = result.id || crypto.randomUUID();
-    const speaker = this.getSpeaker(result.channel, result.speakerId);
     const endMs = result.endMs ?? result.startMs + Math.max(500, result.text.length * 60);
 
-    // Echo guard for mic final segments
+    // Echo guard for mic final segments (runs BEFORE speaker mapping/tracking)
     if (result.channel === 'mic' && result.isFinal) {
       const isEcho = this.checkEcho({
         startMs: result.startMs,
@@ -247,10 +251,14 @@ export class Timeline {
       }
     }
 
+    const speaker = result.resolvedDisplayName ?? this.getSpeaker(result.channel, result.speakerId);
+
     const segment: TimelineSegment = {
       id,
       channel: result.channel,
       speaker,
+      resolvedSpeakerId: result.resolvedSpeakerId,
+      speakerConfidence: result.speakerConfidence,
       startMs: result.startMs,
       endMs,
       text: result.text,
@@ -262,8 +270,12 @@ export class Timeline {
       // Clear any prior interim for this channel/ID
       this.interimSegments.delete(id);
 
-      // Append without reordering already-finalized historical lines
-      this.finalizedSegments.push(segment);
+      // Merge mic and tab final segments sorted by startMs
+      let insertIdx = this.finalizedSegments.length;
+      while (insertIdx > 0 && this.finalizedSegments[insertIdx - 1].startMs > segment.startMs) {
+        insertIdx--;
+      }
+      this.finalizedSegments.splice(insertIdx, 0, segment);
     } else {
       this.interimSegments.set(id, segment);
     }
@@ -282,6 +294,10 @@ export class Timeline {
       id: segment.id,
       channel: segment.channel,
       speaker: segment.speaker,
+      ...(segment.resolvedSpeakerId ? { speakerId: segment.resolvedSpeakerId } : {}),
+      ...(typeof segment.speakerConfidence === 'number'
+        ? { speakerConfidence: segment.speakerConfidence }
+        : {}),
       startMs: segment.startMs,
       endMs: segment.endMs,
       text: segment.text,

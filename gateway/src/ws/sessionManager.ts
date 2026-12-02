@@ -1,10 +1,12 @@
 import crypto from 'node:crypto';
 import { WebSocket } from 'ws';
-import { AudioChannel, TranscriptEvent, ServerMessage } from '@wrapup/shared';
+import { AudioChannel, SpeakerId, SpeakerRecord, TranscriptEvent, ServerMessage } from '@wrapup/shared';
 import { SttSession, createSttProvider } from '../stt/index.js';
 import { appendSegment, updateMeetingStatus } from '../db/repos/index.js';
 import { config } from '../config.js';
 import { Timeline } from '../timeline/index.js';
+import { SpeakerTracker } from '../diarization/SpeakerTracker.js';
+import { smoothSegments } from '../diarization/smoothing.js';
 
 export interface ActiveSession {
   meetingId: string;
@@ -15,15 +17,18 @@ export interface ActiveSession {
   micSession: SttSession;
   tabSession: SttSession;
 
-  socket: WebSocket | null;
+  sockets: Set<WebSocket>;
   disconnectTimer: NodeJS.Timeout | null;
   maxDurationTimer: NodeJS.Timeout | null;
 
   timeline: Timeline;
+  speakerTracker: SpeakerTracker;
   speakerMap: Map<number, string>;
   pendingSegments: Array<{
+    id: string;
     meetingId: string;
     speaker: string;
+    speakerId?: SpeakerId;
     channel: AudioChannel;
     startMs: number;
     endMs?: number;
@@ -80,14 +85,14 @@ export class SessionManager {
     const existing = this.sessions.get(meetingId);
 
     if (existing) {
-      // Client is reconnecting within the grace period!
+      // Client is reconnecting (or opening a second window/mini-window) within the grace period!
       if (existing.disconnectTimer) {
         clearTimeout(existing.disconnectTimer);
         existing.disconnectTimer = null;
       }
 
-      // Reattach new WebSocket
-      existing.socket = socket;
+      // Attach WebSocket to meeting's socket set
+      existing.sockets.add(socket);
 
       // Notify client that session is resumed
       this.sendToSocket(socket, {
@@ -102,11 +107,11 @@ export class SessionManager {
     // Initialize new STT Provider
     const sttProvider = createSttProvider(config.STT_PROVIDER, config.DEEPGRAM_API_KEY);
 
-    // Create dual STT sessions: mic (diarize=false) and tab (diarize=true)
+    // Create dual STT sessions: mic (diarize only if SHARED_MIC_MODE=true) and tab (diarize=true)
     const micSession = sttProvider.createSession({
       channel: 'mic',
       language,
-      diarize: false,
+      diarize: config.SHARED_MIC_MODE,
       sampleRate: 16000
     });
 
@@ -117,6 +122,17 @@ export class SessionManager {
       sampleRate: 16000
     });
 
+    const speakerTracker = new SpeakerTracker({
+      meetingId,
+      userName,
+      sharedMicMode: config.SHARED_MIC_MODE
+    });
+    try {
+      await speakerTracker.restoreFromDb();
+    } catch (err) {
+      console.warn('[SessionManager] Failed to restore speakers from DB (continuing fresh):', err);
+    }
+
     const session: ActiveSession = {
       meetingId,
       userName,
@@ -124,7 +140,7 @@ export class SessionManager {
       meetingStartWallClock: Date.now(),
       micSession,
       tabSession,
-      socket,
+      sockets: new Set([socket]),
       disconnectTimer: null,
       maxDurationTimer: null,
       timeline: new Timeline({
@@ -133,6 +149,7 @@ export class SessionManager {
         threshold: config.ECHO_OVERLAP_THRESHOLD,
         windowMs: config.ECHO_WINDOW_MS
       }),
+      speakerTracker,
       speakerMap: new Map(),
       pendingSegments: [],
       flushTimer: null,
@@ -179,48 +196,107 @@ export class SessionManager {
       const lagMs = Math.max(0, elapsedWallClock - r.endMs);
       session.latencyHistory.push(lagMs);
 
-      // Add result into Timeline (handles stable speaker mapping, echo guard, order)
-      const res = session.timeline.addResult({
-        channel,
-        text: r.text,
-        startMs: r.startMs,
-        endMs: r.endMs,
-        isFinal: r.isFinal,
-        speakerId: r.speakerId
-      });
+      const effectiveEndMs = r.endMs ?? r.startMs + Math.max(500, r.text.length * 60);
 
-      if (!res.accepted) {
-        if (res.echoSuppressed && session.socket && session.socket.readyState === WebSocket.OPEN) {
-          this.sendToSocket(session.socket, {
+      // 1. Echo guard MUST run BEFORE speaker tracking so echo never creates a phantom speaker
+      if (channel === 'mic' && r.isFinal) {
+        if (
+          session.timeline.checkEcho({
+            startMs: r.startMs,
+            endMs: effectiveEndMs,
+            text: r.text
+          })
+        ) {
+          console.log(
+            `[EchoGuard] echo_suppressed: Dropped mic segment "${r.text}" (startMs: ${r.startMs}, endMs: ${effectiveEndMs})`
+          );
+          this.broadcastToSession(session, {
             type: 'status',
             status: 'echo_suppressed',
             details: { text: r.text, startMs: r.startMs }
           });
+          return;
         }
+      }
+
+      // 2. Track stable internal SpeakerId & resolve displayName via @wrapup/shared
+      const segmentId = crypto.randomUUID();
+      const observed = session.speakerTracker.observeResult({
+        channel,
+        rawSpeakerIndex: r.speakerId,
+        startMs: r.startMs,
+        text: r.text,
+        segmentId,
+        isFinal: r.isFinal
+      });
+
+      const resolved = session.speakerTracker.resolveDisplayName(observed.speakerId);
+
+      // 3. Add result into Timeline (already echo-checked above)
+      const res = session.timeline.addResult({
+        id: segmentId,
+        channel,
+        text: r.text,
+        startMs: r.startMs,
+        endMs: effectiveEndMs,
+        isFinal: r.isFinal,
+        speakerId: r.speakerId,
+        resolvedSpeakerId: observed.speakerId,
+        resolvedDisplayName: resolved.displayName,
+        speakerConfidence: r.confidence
+      });
+
+      if (!res.accepted) {
         return;
+      }
+
+      // 4. Emit 'speaker_new' if this is the first substantive (>= 4 words) FINAL line for this ID
+      if (observed.speakerNewEvent) {
+        this.broadcastToSession(session, observed.speakerNewEvent);
       }
 
       const segment = res.segment!;
       const event: TranscriptEvent = session.timeline.toTranscriptEvent(segment);
 
-      // Push real-time transcript to client
-      if (session.socket && session.socket.readyState === WebSocket.OPEN) {
-        this.sendToSocket(session.socket, {
-          type: 'transcript',
-          event
-        });
-      }
+      // 5. Push real-time transcript to client(s)
+      this.broadcastToSession(session, {
+        type: 'transcript',
+        event
+      });
 
-      // Persist final segments to DB
+      // 6. Persist final segments with raw speaker_id & smooth isolated backchannels
       if (segment.isFinal) {
         session.pendingSegments.push({
+          id: segment.id,
           meetingId: session.meetingId,
           speaker: segment.speaker,
+          speakerId: observed.speakerId,
           channel: segment.channel,
           startMs: segment.startMs,
           endMs: segment.endMs,
           text: segment.text
         });
+
+        // Check last 3 finalized segments for smoothing
+        const finalized = session.timeline.getFinalizedSegments();
+        if (finalized.length >= 3) {
+          const tail = finalized.slice(-3).map((s) => ({
+            id: s.id,
+            speakerId: (s.resolvedSpeakerId ?? 'tab:0') as SpeakerId,
+            startMs: s.startMs,
+            endMs: s.endMs,
+            text: s.text,
+            isFinal: s.isFinal
+          }));
+          const { changes } = smoothSegments(tail);
+          for (const ch of changes) {
+            const pending = session.pendingSegments.find((p) => p.id === ch.segmentId);
+            if (pending) {
+              pending.speakerId = ch.afterSpeakerId;
+              pending.speaker = session.speakerTracker.resolveDisplayName(ch.afterSpeakerId).displayName;
+            }
+          }
+        }
 
         // Flush immediately if batch is getting large
         if (session.pendingSegments.length >= 5) {
@@ -230,12 +306,10 @@ export class SessionManager {
     });
 
     stt.onError?.((err) => {
-      if (session.socket && session.socket.readyState === WebSocket.OPEN) {
-        this.sendToSocket(session.socket, {
-          type: 'error',
-          message: `STT [${channel}] error: ${err.message}`
-        });
-      }
+      this.broadcastToSession(session, {
+        type: 'error',
+        message: `STT [${channel}] error: ${err.message}`
+      });
     });
   }
 
@@ -246,8 +320,10 @@ export class SessionManager {
     for (const seg of toFlush) {
       try {
         await appendSegment({
+          id: seg.id,
           meetingId: seg.meetingId,
           speaker: seg.speaker,
+          speakerId: seg.speakerId,
           channel: seg.channel,
           startMs: seg.startMs,
           endMs: seg.endMs,
@@ -260,15 +336,14 @@ export class SessionManager {
   }
 
   private emitLatency(session: ActiveSession): void {
-    if (session.latencyHistory.length === 0 || !session.socket || session.socket.readyState !== WebSocket.OPEN) {
+    if (session.latencyHistory.length === 0 || session.sockets.size === 0) {
       return;
     }
 
     const sorted = [...session.latencyHistory].sort((a, b) => a - b);
     const p50 = sorted[Math.floor(sorted.length * 0.5)] || 0;
-    const p95 = sorted[Math.floor(sorted.length * 0.95)] || 0;
 
-    this.sendToSocket(session.socket, {
+    this.broadcastToSession(session, {
       type: 'latency',
       latencyMs: p50
     });
@@ -279,16 +354,22 @@ export class SessionManager {
     }
   }
 
-  handleSocketDisconnect(meetingId: string): void {
+  handleSocketDisconnect(meetingId: string, socket?: WebSocket): void {
     const session = this.sessions.get(meetingId);
     if (!session) return;
 
-    session.socket = null;
+    if (socket) {
+      session.sockets.delete(socket);
+    } else {
+      session.sockets.clear();
+    }
 
-    // Set 60-second grace timer for client reconnect
-    session.disconnectTimer = setTimeout(() => {
-      this.teardownSession(meetingId, 'reconnect_timeout');
-    }, this.RECONNECT_GRACE_MS);
+    // Only start grace timer if all sockets for this meeting disconnected
+    if (session.sockets.size === 0) {
+      session.disconnectTimer = setTimeout(() => {
+        this.teardownSession(meetingId, 'reconnect_timeout');
+      }, this.RECONNECT_GRACE_MS);
+    }
   }
 
   async teardownSession(meetingId: string, reason = 'normal'): Promise<void> {
@@ -309,13 +390,46 @@ export class SessionManager {
     // Close STT sessions cleanly
     await Promise.allSettled([session.micSession.close(), session.tabSession.close()]);
 
-    // Close socket if open
-    if (session.socket && session.socket.readyState === WebSocket.OPEN) {
-      try {
-        session.socket.close(1000, `Session closed (${reason})`);
-      } catch {
-        // Ignore
+    // Close all sockets if open
+    for (const sock of session.sockets) {
+      if (sock.readyState === WebSocket.OPEN) {
+        try {
+          sock.close(1000, `Session closed (${reason})`);
+        } catch {
+          // Ignore
+        }
       }
+    }
+    session.sockets.clear();
+  }
+
+  /**
+   * Updates in-memory speaker state and broadcasts speaker_updated to ALL sockets
+   * connected to the meeting (e.g. main window and mini window).
+   */
+  syncSpeakers(meetingId: string, speakersList: SpeakerRecord[]): void {
+    const session = this.sessions.get(meetingId);
+    if (!session) return;
+
+    for (const spk of speakersList) {
+      session.speakerTracker.upsertInMemory(spk);
+    }
+
+    this.broadcastToSession(session, {
+      type: 'speaker_updated',
+      speakers: speakersList
+    });
+  }
+
+  broadcastToMeeting(meetingId: string, message: ServerMessage): void {
+    const session = this.sessions.get(meetingId);
+    if (!session) return;
+    this.broadcastToSession(session, message);
+  }
+
+  private broadcastToSession(session: ActiveSession, message: ServerMessage): void {
+    for (const sock of session.sockets) {
+      this.sendToSocket(sock, message);
     }
   }
 

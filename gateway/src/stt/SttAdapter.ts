@@ -1,5 +1,14 @@
 import { AudioChannel } from '@wrapup/shared';
 
+export interface SttWord {
+  word: string;
+  punctuated_word?: string;
+  startMs: number;
+  endMs: number;
+  speaker?: number;
+  confidence?: number;
+}
+
 export interface SttResult {
   text: string;
   isFinal: boolean;
@@ -7,6 +16,8 @@ export interface SttResult {
   endMs: number;
   speakerId?: number;
   confidence?: number;
+  isUnstable?: boolean;
+  words?: SttWord[];
 }
 
 export interface SttSession {

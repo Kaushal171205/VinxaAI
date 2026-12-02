@@ -9,14 +9,31 @@ import {
   addMoment,
   listMoments,
   listSegments,
+  listSpeakersByMeeting,
+  saveNotes,
   renameSpeakerInSegments
 } from '../db/repos/index.js';
 import { sessionManager } from '../ws/sessionManager.js';
+import { createNotesGenerator } from '../llm/NotesAdapter.js';
+import { SpeakerId } from '@wrapup/shared';
 
 interface CreateMeetingBody {
   title?: string;
   language?: string;
   userName?: string;
+  roster?: string[];
+}
+
+function signStreamToken(meetingId: string, userName?: string): string {
+  return jwt.sign(
+    {
+      meetingId,
+      role: 'stream',
+      userName: userName || 'You'
+    },
+    config.JWT_SECRET,
+    { expiresIn: '1h' }
+  );
 }
 
 export async function registerMeetingRoutes(fastify: FastifyInstance): Promise<void> {
@@ -26,7 +43,14 @@ export async function registerMeetingRoutes(fastify: FastifyInstance): Promise<v
    * meetingId + short-lived signed JWT stream token.
    */
   fastify.post<{ Body: CreateMeetingBody }>('/meetings', async (req, reply) => {
-    const { title, language, userName } = req.body || {};
+    const { title, language, userName, roster } = req.body || {};
+
+    const cleanRoster = Array.isArray(roster)
+      ? roster
+          .filter((r): r is string => typeof r === 'string')
+          .map((r) => r.replace(/[\u0000-\u001F\u007F]/g, '').trim())
+          .filter((r) => r.length > 0 && r.length <= 40)
+      : [];
 
     const ownerToken = 'own_' + crypto.randomBytes(16).toString('hex');
     const ownerTokenHash = crypto.createHash('sha256').update(ownerToken).digest('hex');
@@ -34,27 +58,59 @@ export async function registerMeetingRoutes(fastify: FastifyInstance): Promise<v
     const meeting = await createMeeting({
       title: title || 'Untitled Meeting',
       ownerTokenHash,
-      language: language || 'en'
+      language: language || 'en',
+      roster: cleanRoster
     });
 
     // Sign a short-lived stream token (1 hour)
-    const streamToken = jwt.sign(
-      {
-        meetingId: meeting.id,
-        role: 'stream',
-        userName: userName || 'You'
-      },
-      config.JWT_SECRET,
-      { expiresIn: '1h' }
-    );
+    const streamToken = signStreamToken(meeting.id, userName);
 
     return reply.status(201).send({
       meetingId: meeting.id,
       title: meeting.title,
+      roster: meeting.roster,
       streamToken,
       ownerToken,
       streamUrl: `/stream?meetingId=${meeting.id}&token=${streamToken}`
     });
+  });
+
+  /**
+   * POST /meetings/:id/token
+   * Issues a fresh short-lived stream JWT for an active meeting after verifying ownerToken.
+   */
+  fastify.post<{
+    Params: { id: string };
+    Body: { ownerToken?: string; userName?: string };
+  }>('/meetings/:id/token', async (req, reply) => {
+    const { id } = req.params;
+    const { ownerToken, userName } = req.body || {};
+
+    if (!ownerToken || typeof ownerToken !== 'string') {
+      return reply.status(401).send({ error: 'ownerToken is required' });
+    }
+
+    const meeting = await getMeetingById(id);
+    if (!meeting) {
+      return reply.status(404).send({ error: 'Meeting not found' });
+    }
+
+    const providedHash = crypto.createHash('sha256').update(ownerToken).digest('hex');
+    const expectedBuf = Buffer.from(meeting.ownerTokenHash, 'hex');
+    const providedBuf = Buffer.from(providedHash, 'hex');
+    if (
+      expectedBuf.length !== providedBuf.length ||
+      !crypto.timingSafeEqual(expectedBuf, providedBuf)
+    ) {
+      return reply.status(401).send({ error: 'Invalid ownerToken' });
+    }
+
+    if (meeting.status === 'completed') {
+      return reply.status(409).send({ error: 'Meeting has already ended' });
+    }
+
+    const streamToken = signStreamToken(meeting.id, userName);
+    return reply.send({ streamToken });
   });
 
   /**
@@ -75,11 +131,35 @@ export async function registerMeetingRoutes(fastify: FastifyInstance): Promise<v
     // Update meeting status in PostgreSQL
     const updated = await updateMeetingStatus(id, 'completed', new Date());
 
+    // Generate notes using current speaker state (non-blocking error handling)
+    let generatedNotes = null;
+    try {
+      const [segs, speakersList] = await Promise.all([
+        listSegments(id),
+        listSpeakersByMeeting(id)
+      ]);
+      const generator = createNotesGenerator();
+      generatedNotes = await generator.generateNotes({
+        title: meeting.title,
+        lines: segs.map((s) => ({
+          speakerId: (s.speakerId || (s.channel === 'mic' ? 'mic:0' : 'tab:0')) as SpeakerId,
+          segmentSpeakerOverride: (s.segmentSpeakerOverride as SpeakerId | null) ?? null,
+          startMs: s.startMs,
+          text: s.text
+        })),
+        speakers: speakersList
+      });
+      await saveNotes(id, generatedNotes);
+    } catch (err) {
+      fastify.log.error(err, 'Failed to generate notes on stop');
+    }
+
     return reply.send({
       success: true,
       meetingId: updated.id,
       status: updated.status,
-      endedAt: updated.endedAt
+      endedAt: updated.endedAt,
+      notes: generatedNotes
     });
   });
 

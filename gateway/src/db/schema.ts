@@ -1,5 +1,6 @@
-import { pgTable, uuid, text, timestamp, integer, jsonb, vector } from 'drizzle-orm/pg-core';
-import type { Notes } from '@wrapup/shared';
+
+import { pgTable, uuid, text, timestamp, integer, jsonb, vector, primaryKey } from 'drizzle-orm/pg-core';
+import type { Notes, SpeakerEditPayload } from '@wrapup/shared';
 
 /**
  * meetings table
@@ -15,7 +16,8 @@ export const meetings = pgTable('meetings', {
   shareToken: text('share_token').unique(),
   shareExpiresAt: timestamp('share_expires_at', { withTimezone: true }),
   runningSummary: jsonb('running_summary'),
-  language: text('language').notNull().default('en')
+  language: text('language').notNull().default('en'),
+  roster: jsonb('roster').$type<string[]>().default([]).notNull()
 });
 
 export type Meeting = typeof meetings.$inferSelect;
@@ -31,6 +33,8 @@ export const segments = pgTable('segments', {
     .notNull()
     .references(() => meetings.id, { onDelete: 'cascade' }),
   speaker: text('speaker').notNull().default('Speaker'),
+  speakerId: text('speaker_id'),
+  segmentSpeakerOverride: text('segment_speaker_override'),
   channel: text('channel').notNull(), // 'mic' | 'tab'
   startMs: integer('start_ms').notNull(),
   endMs: integer('end_ms'),
@@ -40,6 +44,47 @@ export const segments = pgTable('segments', {
 
 export type Segment = typeof segments.$inferSelect;
 export type NewSegment = typeof segments.$inferInsert;
+
+/**
+ * speakers table
+ * meeting_id, id, first_seen_ms, color_index, display_name nullable, alias_of nullable
+ * PK (meeting_id, id)
+ */
+export const speakers = pgTable(
+  'speakers',
+  {
+    meetingId: uuid('meeting_id')
+      .notNull()
+      .references(() => meetings.id, { onDelete: 'cascade' }),
+    id: text('id').notNull(), // e.g. 'mic:0', 'tab:0', 'tab:1'
+    firstSeenMs: integer('first_seen_ms').notNull(),
+    colorIndex: integer('color_index').notNull().default(0),
+    displayName: text('display_name'),
+    aliasOf: text('alias_of')
+  },
+  (table) => [primaryKey({ columns: [table.meetingId, table.id] })]
+);
+
+export type SpeakerRow = typeof speakers.$inferSelect;
+export type NewSpeakerRow = typeof speakers.$inferInsert;
+
+/**
+ * speaker_edits table (append-only log)
+ * id, meeting_id, at, type, payload jsonb, undone_by nullable
+ */
+export const speakerEdits = pgTable('speaker_edits', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  meetingId: uuid('meeting_id')
+    .notNull()
+    .references(() => meetings.id, { onDelete: 'cascade' }),
+  at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
+  type: text('type').notNull(), // 'rename' | 'merge' | 'unmerge' | 'reassign_lines'
+  payload: jsonb('payload').$type<SpeakerEditPayload>().notNull(),
+  undoneBy: uuid('undone_by')
+});
+
+export type SpeakerEditRow = typeof speakerEdits.$inferSelect;
+export type NewSpeakerEditRow = typeof speakerEdits.$inferInsert;
 
 /**
  * notes table

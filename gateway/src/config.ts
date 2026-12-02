@@ -19,7 +19,14 @@ const ConfigSchema = z.object({
   NEXT_PUBLIC_GATEWAY_WS_URL: z.string().default('ws://localhost:8080/ws'),
   JWT_SECRET: z.string().default('wrapup_super_secret_jwt_signing_key_32chars_min'),
   ECHO_OVERLAP_THRESHOLD: z.coerce.number().default(0.7),
-  ECHO_WINDOW_MS: z.coerce.number().default(1500)
+  ECHO_WINDOW_MS: z.coerce.number().default(1500),
+  SHARED_MIC_MODE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  SMOOTH_MAX_DURATION_MS: z.coerce.number().default(1000),
+  SMOOTH_MAX_WORDS: z.coerce.number().default(3),
+  SMOOTH_NEIGHBOR_GAP_MS: z.coerce.number().default(2000)
 });
 
 export const config = ConfigSchema.parse(process.env);

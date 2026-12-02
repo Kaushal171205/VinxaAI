@@ -6,6 +6,7 @@ export interface AppendSegmentParams {
   id?: string;
   meetingId: string;
   speaker: string;
+  speakerId?: string;
   channel: 'mic' | 'tab';
   startMs: number;
   endMs?: number;
@@ -22,6 +23,7 @@ export async function appendSegment(params: AppendSegmentParams): Promise<Segmen
       ...(params.id ? { id: params.id } : {}),
       meetingId: params.meetingId,
       speaker: params.speaker,
+      speakerId: params.speakerId ?? null,
       channel: params.channel,
       startMs: params.startMs,
       endMs: params.endMs ?? null,

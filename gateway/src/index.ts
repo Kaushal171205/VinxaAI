@@ -3,6 +3,8 @@ import fastifyWebsocket from '@fastify/websocket';
 import cors from '@fastify/cors';
 import { config } from './config.js';
 import { registerMeetingRoutes } from './routes/meetings.js';
+import { registerSpeakerRoutes } from './routes/speakers.js';
+import { registerPublicRoutes } from './routes/public.js';
 import { registerStreamHandler } from './ws/streamHandler.js';
 
 const server = Fastify({
@@ -33,8 +35,10 @@ async function main() {
       };
     });
 
-    // Register REST meeting routes (/meetings, /meetings/:id/stop)
+    // Register REST meeting, speaker registry, and public share routes
     await server.register(registerMeetingRoutes);
+    await server.register(registerSpeakerRoutes);
+    await server.register(registerPublicRoutes);
 
     // Register WebSocket /stream endpoint
     await server.register(registerStreamHandler);

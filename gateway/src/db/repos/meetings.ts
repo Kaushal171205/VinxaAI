@@ -8,6 +8,7 @@ export interface CreateMeetingParams {
   title?: string;
   ownerTokenHash: string;
   language?: string;
+  roster?: string[];
 }
 
 /**
@@ -21,6 +22,7 @@ export async function createMeeting(params: CreateMeetingParams): Promise<Meetin
       title: params.title || 'Untitled Meeting',
       ownerTokenHash: params.ownerTokenHash,
       language: params.language || 'en',
+      roster: params.roster ?? [],
       status: 'recording'
     })
     .returning();
