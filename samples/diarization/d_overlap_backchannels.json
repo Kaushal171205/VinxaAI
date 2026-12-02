@@ -1,0 +1,18 @@
+{
+  "name": "overlapping_backchannels",
+  "description": "Two speakers with short backchannels ('yeah', 'right') inside speaker 0 turn",
+  "roster": ["Priya", "Marcus"],
+  "groundTruth": [
+    { "startMs": 0, "endMs": 3000, "speaker": "Priya" },
+    { "startMs": 3150, "endMs": 3550, "speaker": "Priya" },
+    { "startMs": 3700, "endMs": 6800, "speaker": "Priya" },
+    { "startMs": 7400, "endMs": 10800, "speaker": "Marcus" }
+  ],
+  "sttEvents": [
+    { "startMs": 0, "endMs": 3000, "rawSpeaker": 0, "confidence": 0.94, "text": "First we run the schema migration on staging.", "isFinal": true },
+    { "startMs": 3150, "endMs": 3550, "rawSpeaker": 1, "confidence": 0.78, "text": "Yeah.", "isFinal": true },
+    { "startMs": 3700, "endMs": 6800, "rawSpeaker": 0, "confidence": 0.95, "text": "And then we verify the public notes endpoint.", "isFinal": true },
+    { "startMs": 7400, "endMs": 10800, "rawSpeaker": 1, "confidence": 0.93, "text": "Right, I will monitor the gateway logs during rollout.", "isFinal": true }
+  ],
+  "expectedSplits": 0
+}

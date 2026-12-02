@@ -1,0 +1,18 @@
+{
+  "name": "2_remote_speakers_clean",
+  "description": "Two remote speakers taking clean turns",
+  "roster": ["Priya", "Marcus"],
+  "groundTruth": [
+    { "startMs": 0, "endMs": 3200, "speaker": "Priya" },
+    { "startMs": 3600, "endMs": 7100, "speaker": "Marcus" },
+    { "startMs": 7500, "endMs": 11000, "speaker": "Priya" },
+    { "startMs": 11400, "endMs": 15200, "speaker": "Marcus" }
+  ],
+  "sttEvents": [
+    { "startMs": 0, "endMs": 3200, "rawSpeaker": 0, "confidence": 0.96, "text": "Hi Marcus, let us review the API latency numbers today.", "isFinal": true },
+    { "startMs": 3600, "endMs": 7100, "rawSpeaker": 1, "confidence": 0.95, "text": "Sure Priya, p95 stayed under 800 milliseconds all morning.", "isFinal": true },
+    { "startMs": 7500, "endMs": 11000, "rawSpeaker": 0, "confidence": 0.97, "text": "Awesome, then we are ready for the staging release.", "isFinal": true },
+    { "startMs": 11400, "endMs": 15200, "rawSpeaker": 1, "confidence": 0.94, "text": "I will tag the release branch right after this call.", "isFinal": true }
+  ],
+  "expectedSplits": 0
+}

@@ -1,0 +1,20 @@
+{
+  "name": "4_speakers_quick_turn_taking",
+  "description": "Four speakers with rapid turn-taking",
+  "roster": ["Priya", "Marcus", "Elena", "Devon"],
+  "groundTruth": [
+    { "startMs": 0, "endMs": 2400, "speaker": "Priya" },
+    { "startMs": 2600, "endMs": 4900, "speaker": "Marcus" },
+    { "startMs": 5100, "endMs": 7600, "speaker": "Elena" },
+    { "startMs": 7900, "endMs": 10300, "speaker": "Devon" },
+    { "startMs": 10600, "endMs": 13000, "speaker": "Priya" }
+  ],
+  "sttEvents": [
+    { "startMs": 0, "endMs": 2400, "rawSpeaker": 0, "confidence": 0.93, "text": "Quick status round before we start the demo.", "isFinal": true },
+    { "startMs": 2600, "endMs": 4900, "rawSpeaker": 1, "confidence": 0.91, "text": "Gateway WebSocket framing tests are all green.", "isFinal": true },
+    { "startMs": 5100, "endMs": 7600, "rawSpeaker": 2, "confidence": 0.92, "text": "Frontend name prompt card is wired and tested.", "isFinal": true },
+    { "startMs": 7900, "endMs": 10300, "rawSpeaker": 3, "confidence": 0.90, "text": "Public share page resolves names at read time.", "isFinal": true },
+    { "startMs": 10600, "endMs": 13000, "rawSpeaker": 0, "confidence": 0.94, "text": "Great, let us run the final rehearsal now.", "isFinal": true }
+  ],
+  "expectedSplits": 0
+}

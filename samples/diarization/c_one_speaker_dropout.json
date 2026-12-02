@@ -1,0 +1,16 @@
+{
+  "name": "1_speaker_dropout_split",
+  "description": "Single speaker split across two Deepgram IDs after a 1s quality dropout",
+  "roster": ["Priya"],
+  "groundTruth": [
+    { "startMs": 0, "endMs": 2800, "speaker": "Priya" },
+    { "startMs": 3800, "endMs": 7200, "speaker": "Priya" },
+    { "startMs": 7500, "endMs": 10800, "speaker": "Priya" }
+  ],
+  "sttEvents": [
+    { "startMs": 0, "endMs": 2800, "rawSpeaker": 0, "confidence": 0.92, "text": "We need to finish the database migration before", "isFinal": true },
+    { "startMs": 3800, "endMs": 7200, "rawSpeaker": 1, "confidence": 0.62, "text": "we deploy the gateway service to production tonight.", "isFinal": true, "hadRecentSilence": true },
+    { "startMs": 7500, "endMs": 10800, "rawSpeaker": 1, "confidence": 0.89, "text": "Everything else on the checklist is already verified.", "isFinal": true }
+  ],
+  "expectedSplits": 1
+}
