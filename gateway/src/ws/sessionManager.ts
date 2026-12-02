@@ -9,6 +9,7 @@ import { SpeakerTracker, SpeakerNewEvent } from '../diarization/SpeakerTracker.j
 import { smoothSegments } from '../diarization/smoothing.js';
 import { scoreSplitCandidate, checkSplitWithLlm } from '../diarization/splitDetector.js';
 import { suggestSpeakerNames } from '../diarization/nameSuggester.js';
+import { TabAudioBuffer } from '../diarization/tabAudioBuffer.js';
 
 export interface ActiveSession {
   meetingId: string;
@@ -30,6 +31,7 @@ export interface ActiveSession {
   lastTabSpeakerId: SpeakerId | null;
   pendingAfterGap: boolean;
   lastFrameTMs: Record<AudioChannel, number>;
+  tabAudioBuffer: TabAudioBuffer;
   checkedSplitSpeakers: Set<SpeakerId>;
   nameSuggestionTimer: NodeJS.Timeout | null;
   pendingSegments: Array<{
@@ -168,6 +170,7 @@ export class SessionManager {
       lastTabSpeakerId: null,
       pendingAfterGap: false,
       lastFrameTMs: { mic: -1, tab: -1 },
+      tabAudioBuffer: new TabAudioBuffer(meetingId),
       checkedSplitSpeakers: new Set(),
       nameSuggestionTimer: null,
       pendingSegments: [],
@@ -422,8 +425,12 @@ export class SessionManager {
     // Final segment flush
     await this.flushPendingSegments(session);
 
-    // Close STT sessions cleanly
-    await Promise.allSettled([session.micSession.close(), session.tabSession.close()]);
+    // Close STT sessions cleanly & finalize buffered tab WAV for optional re-diarization
+    await Promise.allSettled([
+      session.micSession.close(),
+      session.tabSession.close(),
+      session.tabAudioBuffer.finalizeToWav()
+    ]);
 
     // Close all sockets if open
     for (const sock of session.sockets) {

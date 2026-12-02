@@ -17,7 +17,8 @@ export const meetings = pgTable('meetings', {
   shareExpiresAt: timestamp('share_expires_at', { withTimezone: true }),
   runningSummary: jsonb('running_summary'),
   language: text('language').notNull().default('en'),
-  roster: jsonb('roster').$type<string[]>().default([]).notNull()
+  roster: jsonb('roster').$type<string[]>().default([]).notNull(),
+  rediarizationProposal: jsonb('rediarization_proposal')
 });
 
 export type Meeting = typeof meetings.$inferSelect;

@@ -265,11 +265,12 @@ export async function registerStreamHandler(fastify: FastifyInstance): Promise<v
           if (decoded.channel === 'mic') {
             session.micSession.sendAudio(pcmBuffer);
           } else {
-            // tab channel – routed to the diarization-enabled STT session
+            // tab channel – routed to the diarization-enabled STT session + capped disk buffer
             fastify.log.trace(
               { meetingId, bytes: pcmBuffer.byteLength },
               '[Stream] tab audio frame → tabSession'
             );
+            session.tabAudioBuffer.append(pcmBuffer);
             session.tabSession.sendAudio(pcmBuffer);
           }
         } catch (err) {

@@ -13,6 +13,7 @@ import { eq } from 'drizzle-orm';
 import { sessionManager } from '../../ws/sessionManager.js';
 import { Timeline } from '../../timeline/index.js';
 import { SpeakerTracker } from '../../diarization/SpeakerTracker.js';
+import { TabAudioBuffer } from '../../diarization/tabAudioBuffer.js';
 
 describe('Gate M1: Speaker Registry API & Public Share Integration', () => {
   let app: FastifyInstance;
@@ -181,6 +182,7 @@ describe('Gate M1: Speaker Registry API & Public Share Integration', () => {
       lastTabSpeakerId: null,
       pendingAfterGap: false,
       lastFrameTMs: { mic: -1, tab: -1 },
+      tabAudioBuffer: new TabAudioBuffer(meetingId),
       checkedSplitSpeakers: new Set(),
       nameSuggestionTimer: null,
       pendingSegments: [],

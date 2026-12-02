@@ -8,6 +8,7 @@ import { sessionManager } from '../sessionManager.js';
 import { config } from '../../config.js';
 import { Timeline } from '../../timeline/index.js';
 import { SpeakerTracker } from '../../diarization/SpeakerTracker.js';
+import { TabAudioBuffer } from '../../diarization/tabAudioBuffer.js';
 
 function createSinePcm16(freqHz: number, sampleRate = 16000, samples = 1600): Buffer {
   const buf = Buffer.alloc(samples * 2);
@@ -62,6 +63,7 @@ describe('StreamHandler WebSocket text/binary framing', () => {
         lastTabSpeakerId: null,
         pendingAfterGap: false,
         lastFrameTMs: { mic: -1, tab: -1 },
+        tabAudioBuffer: new TabAudioBuffer(id),
         checkedSplitSpeakers: new Set(),
         nameSuggestionTimer: null,
         pendingSegments: [],

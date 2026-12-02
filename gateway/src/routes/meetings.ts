@@ -15,6 +15,7 @@ import {
 } from '../db/repos/index.js';
 import { sessionManager } from '../ws/sessionManager.js';
 import { createNotesGenerator } from '../llm/NotesAdapter.js';
+import { runPostCallRediarization } from '../diarization/rediarize.js';
 import { SpeakerId } from '@wrapup/shared';
 
 interface CreateMeetingBody {
@@ -153,6 +154,9 @@ export async function registerMeetingRoutes(fastify: FastifyInstance): Promise<v
     } catch (err) {
       fastify.log.error(err, 'Failed to generate notes on stop');
     }
+
+    // Background post-call re-diarization AFTER notes are saved (non-blocking, fails silently)
+    runPostCallRediarization(id).catch(() => {});
 
     return reply.send({
       success: true,

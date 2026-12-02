@@ -36,7 +36,11 @@ const ConfigSchema = z.object({
   SPLIT_WEIGHT_QUALITY: z.coerce.number().default(0.15),
   SPLIT_WEIGHT_ROSTER: z.coerce.number().default(0.15),
   SPLIT_WEIGHT_RECENCY: z.coerce.number().default(0.1),
-  SPLIT_WEIGHT_AFTER_GAP: z.coerce.number().default(0.25)
+  SPLIT_WEIGHT_AFTER_GAP: z.coerce.number().default(0.25),
+  REDIARIZE_DIR: z.string().default('/tmp/wrapup-rediarize'),
+  REDIARIZE_MAX_BYTES: z.coerce.number().default(50 * 1024 * 1024),
+  REDIARIZE_TTL_HOURS: z.coerce.number().default(2),
+  REDIARIZE_MIN_OVERLAP_CONFIDENCE: z.coerce.number().default(0.7)
 });
 
 export const config = ConfigSchema.parse(process.env);

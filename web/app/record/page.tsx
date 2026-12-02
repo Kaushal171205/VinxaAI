@@ -17,6 +17,10 @@ import { SilentTabWarning } from '@/components/recording/SilentTabWarning';
 import { Toast } from '@/components/recording/Toast';
 import { NamePromptCard } from '@/components/recording/NamePromptCard';
 import { PreStopReviewModal } from '@/components/recording/PreStopReviewModal';
+import {
+  RediarizationBanner,
+  RediarizationProposalView
+} from '@/components/recording/RediarizationBanner';
 import { NoTabAudioError, CaptureCancelledError, PermissionDeniedError } from '@/lib/audio/errors';
 
 export default function RecordPage() {
@@ -35,6 +39,8 @@ export default function RecordPage() {
   const [isPreStopReviewOpen, setIsPreStopReviewOpen] = useState(false);
   const [micDisconnectedAtMs, setMicDisconnectedAtMs] = useState<number | null>(null);
   const [tabDisconnectedAtMs, setTabDisconnectedAtMs] = useState<number | null>(null);
+  const [rediarizationProposal, setRediarizationProposal] =
+    useState<RediarizationProposalView | null>(null);
   const [highlightedTimeMs, setHighlightedTimeMs] = useState<number | null>(null);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -65,6 +71,36 @@ export default function RecordPage() {
       if (interval) clearInterval(interval);
     };
   }, [step]);
+
+  // Poll briefly for background post-call re-diarization proposal after Stop
+  useEffect(() => {
+    if (step !== 'stopped' || !store.meetingId || !store.ownerToken) return;
+    let cancelled = false;
+    const gatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8080';
+
+    const checkProposal = async () => {
+      try {
+        const res = await fetch(`${gatewayUrl}/meetings/${store.meetingId}/rediarization`, {
+          headers: { 'x-owner-token': store.ownerToken! }
+        });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { proposal?: RediarizationProposalView | null };
+        if (data.proposal && !cancelled) {
+          setRediarizationProposal(data.proposal);
+        }
+      } catch {
+        // Fail silently in background
+      }
+    };
+
+    const t1 = setTimeout(checkProposal, 2500);
+    const t2 = setTimeout(checkProposal, 7000);
+    return () => {
+      cancelled = true;
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [step, store.meetingId, store.ownerToken]);
 
   // Clean teardown helper
   const handleCleanTeardown = useCallback(() => {
@@ -758,6 +794,37 @@ export default function RecordPage() {
                 </span>
               </div>
             </div>
+
+            <RediarizationBanner
+              proposal={rediarizationProposal}
+              onApply={async () => {
+                if (!store.meetingId || !store.ownerToken) return;
+                const gatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8080';
+                const res = await fetch(
+                  `${gatewayUrl}/meetings/${store.meetingId}/rediarization/apply`,
+                  {
+                    method: 'POST',
+                    headers: { 'x-owner-token': store.ownerToken }
+                  }
+                );
+                if (res.ok) {
+                  setRediarizationProposal(null);
+                  setToastMessage('Updated speaker labels applied');
+                }
+              }}
+              onDiscard={async () => {
+                if (!store.meetingId || !store.ownerToken) return;
+                const gatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8080';
+                await fetch(
+                  `${gatewayUrl}/meetings/${store.meetingId}/rediarization/discard`,
+                  {
+                    method: 'POST',
+                    headers: { 'x-owner-token': store.ownerToken }
+                  }
+                );
+                setRediarizationProposal(null);
+              }}
+            />
 
             <div className="flex space-x-3">
               <button
