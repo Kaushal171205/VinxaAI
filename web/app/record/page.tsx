@@ -260,6 +260,16 @@ export default function RecordPage() {
         onSpeakerUpdated: (speakersList) => {
           store.setSpeakers(speakersList);
         },
+        onSpeakerSuggestion: (s) => {
+          store.addSpeakerSuggestion({
+            kind: s.kind,
+            speakerId: s.speakerId as SpeakerId,
+            targetSpeakerId: s.targetSpeakerId as SpeakerId | undefined,
+            name: s.name,
+            reason: s.reason,
+            evidenceSegmentId: s.evidenceSegmentId
+          });
+        },
         onRefreshToken: async () => {
           const res = await fetch(`${gatewayUrl}/meetings/${meetingId}/token`, {
             method: 'POST',
@@ -585,9 +595,11 @@ export default function RecordPage() {
             pendingPrompts={store.pendingNamePrompts}
             speakers={store.speakers}
             roster={store.roster}
+            suggestions={store.speakerSuggestions}
             onRename={handleRenameSpeaker}
             onMerge={handleMergeSpeaker}
             onSkip={(speakerId) => store.dismissNamePrompt(speakerId)}
+            onDismissSuggestion={(key) => store.dismissSpeakerSuggestion(key)}
           />
 
           {/* Moments Timeline Strip under transcript */}

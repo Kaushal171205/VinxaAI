@@ -1,0 +1,62 @@
+[
+  {
+    "id": "sample-1-dropout-split",
+    "description": "Same speaker (Priya) after a 1s dropout with a continuing sentence",
+    "roster": ["Priya", "Marcus"],
+    "speakers": [
+      { "id": "tab:0", "firstSeenMs": 500, "color": "0", "displayName": "Priya", "aliasOf": null },
+      { "id": "tab:1", "firstSeenMs": 4200, "color": "1", "displayName": null, "aliasOf": null }
+    ],
+    "segments": [
+      { "id": "s1", "speakerId": "tab:0", "startMs": 500, "endMs": 3200, "text": "We need to finish the migration before", "isFinal": true },
+      { "id": "s2", "speakerId": "tab:1", "startMs": 4200, "endMs": 6800, "text": "we deploy the gateway to production", "isFinal": true }
+    ],
+    "afterGap": false,
+    "hadRecentSilence": true,
+    "recentAvgConfidence": 0.65,
+    "truth": {
+      "expectedMerge": { "from": "tab:1", "into": "tab:0" },
+      "expectedName": null
+    }
+  },
+  {
+    "id": "sample-2-direct-address-name",
+    "description": "Thanks, Priya followed by reply from unnamed tab:1 after a long gap",
+    "roster": ["Priya", "Marcus"],
+    "speakers": [
+      { "id": "tab:0", "firstSeenMs": 200, "color": "0", "displayName": "Marcus", "aliasOf": null },
+      { "id": "tab:1", "firstSeenMs": 8500, "color": "1", "displayName": null, "aliasOf": null }
+    ],
+    "segments": [
+      { "id": "s1", "speakerId": "tab:0", "startMs": 200, "endMs": 3200, "text": "That wraps up the backend review. Thanks, Priya.", "isFinal": true },
+      { "id": "s2", "speakerId": "tab:1", "startMs": 8500, "endMs": 11200, "text": "Happy to help, I will update the frontend tests next.", "isFinal": true }
+    ],
+    "afterGap": false,
+    "hadRecentSilence": false,
+    "recentAvgConfidence": 0.94,
+    "truth": {
+      "expectedMerge": null,
+      "expectedName": { "speakerId": "tab:1", "name": "Priya" }
+    }
+  },
+  {
+    "id": "sample-3-genuine-new-speaker",
+    "description": "Genuine new speaker after long pause with complete sentence and room in roster",
+    "roster": ["Priya", "Marcus", "Elena"],
+    "speakers": [
+      { "id": "tab:0", "firstSeenMs": 100, "color": "0", "displayName": "Marcus", "aliasOf": null },
+      { "id": "tab:1", "firstSeenMs": 9500, "color": "1", "displayName": null, "aliasOf": null }
+    ],
+    "segments": [
+      { "id": "s1", "speakerId": "tab:0", "startMs": 100, "endMs": 3000, "text": "Let us pause here for questions.", "isFinal": true },
+      { "id": "s2", "speakerId": "tab:1", "startMs": 9500, "endMs": 12400, "text": "I have one question about the rollout schedule.", "isFinal": true }
+    ],
+    "afterGap": false,
+    "hadRecentSilence": false,
+    "recentAvgConfidence": 0.95,
+    "truth": {
+      "expectedMerge": null,
+      "expectedName": null
+    }
+  }
+]

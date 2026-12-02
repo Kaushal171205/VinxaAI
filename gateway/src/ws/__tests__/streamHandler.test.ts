@@ -58,6 +58,11 @@ describe('StreamHandler WebSocket text/binary framing', () => {
           deps: { persistSpeaker: async () => {}, loadSpeakers: async () => [] }
         }),
         speakerMap: new Map(),
+        roster: [],
+        lastTabSpeakerId: null,
+        pendingAfterGap: false,
+        checkedSplitSpeakers: new Set(),
+        nameSuggestionTimer: null,
         pendingSegments: [],
         flushTimer: null,
         latencyHistory: [],

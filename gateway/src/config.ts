@@ -26,7 +26,17 @@ const ConfigSchema = z.object({
     .transform((v) => v === 'true'),
   SMOOTH_MAX_DURATION_MS: z.coerce.number().default(1000),
   SMOOTH_MAX_WORDS: z.coerce.number().default(3),
-  SMOOTH_NEIGHBOR_GAP_MS: z.coerce.number().default(2000)
+  SMOOTH_NEIGHBOR_GAP_MS: z.coerce.number().default(2000),
+  SPLIT_SCORE_THRESHOLD: z.coerce.number().default(0.5),
+  SPLIT_BORDERLINE_MIN: z.coerce.number().default(0.38),
+  SPLIT_BORDERLINE_MAX: z.coerce.number().default(0.65),
+  SPLIT_CONFIDENCE_THRESHOLD: z.coerce.number().default(0.72),
+  SPLIT_WEIGHT_GAP: z.coerce.number().default(0.25),
+  SPLIT_WEIGHT_CONTINUATION: z.coerce.number().default(0.25),
+  SPLIT_WEIGHT_QUALITY: z.coerce.number().default(0.15),
+  SPLIT_WEIGHT_ROSTER: z.coerce.number().default(0.15),
+  SPLIT_WEIGHT_RECENCY: z.coerce.number().default(0.1),
+  SPLIT_WEIGHT_AFTER_GAP: z.coerce.number().default(0.25)
 });
 
 export const config = ConfigSchema.parse(process.env);

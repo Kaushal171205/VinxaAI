@@ -19,6 +19,16 @@ export interface PendingNamePrompt {
   triggeringSegmentId: string;
 }
 
+export interface SpeakerSuggestion {
+  key: string;
+  kind: 'merge' | 'name';
+  speakerId: SpeakerId;
+  targetSpeakerId?: SpeakerId;
+  name?: string;
+  reason: string;
+  evidenceSegmentId: string;
+}
+
 export interface ResolvedTranscriptLine {
   id: string;
   channel: AudioChannel;
@@ -49,6 +59,8 @@ export interface MeetingState {
   segmentSpeakerOverrides: Record<string, SpeakerId | null>;
   editStack: SpeakerEdit[];
   pendingNamePrompts: PendingNamePrompt[];
+  speakerSuggestions: SpeakerSuggestion[];
+  dismissedSuggestionKeys: Record<string, true>;
 
   latencyMs: number;
   latencyDetails?: { p50?: number; p95?: number };
@@ -82,6 +94,8 @@ export interface MeetingState {
     quote: string;
   }) => void;
   dismissNamePrompt: (speakerId: SpeakerId) => void;
+  addSpeakerSuggestion: (s: Omit<SpeakerSuggestion, 'key'>) => void;
+  dismissSpeakerSuggestion: (key: string) => void;
   renameSpeakerOptimistic: (
     speakerId: SpeakerId,
     name: string,
@@ -129,6 +143,8 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
   segmentSpeakerOverrides: {},
   editStack: [],
   pendingNamePrompts: [],
+  speakerSuggestions: [],
+  dismissedSuggestionKeys: {},
 
   latencyMs: 0,
   latencyDetails: undefined,
@@ -248,6 +264,26 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
   dismissNamePrompt: (speakerId) =>
     set((state) => ({
       pendingNamePrompts: state.pendingNamePrompts.filter((p) => p.speakerId !== speakerId)
+    })),
+
+  addSpeakerSuggestion: (s) =>
+    set((state) => {
+      const key = `${s.kind}:${s.speakerId}:${s.targetSpeakerId ?? s.name ?? ''}`;
+      if (
+        state.dismissedSuggestionKeys[key] ||
+        state.speakerSuggestions.some((existing) => existing.key === key)
+      ) {
+        return {};
+      }
+      return {
+        speakerSuggestions: [...state.speakerSuggestions, { ...s, key }]
+      };
+    }),
+
+  dismissSpeakerSuggestion: (key) =>
+    set((state) => ({
+      speakerSuggestions: state.speakerSuggestions.filter((s) => s.key !== key),
+      dismissedSuggestionKeys: { ...state.dismissedSuggestionKeys, [key]: true }
     })),
 
   renameSpeakerOptimistic: async (speakerId, name, options) => {
@@ -561,6 +597,8 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       segmentSpeakerOverrides: {},
       editStack: [],
       pendingNamePrompts: [],
+      speakerSuggestions: [],
+      dismissedSuggestionKeys: {},
       latencyMs: 0,
       latencyDetails: undefined,
       speakerOverrides: {},

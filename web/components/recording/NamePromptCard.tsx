@@ -2,25 +2,29 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { SpeakerId, SpeakerRecord, resolveSpeaker } from '@wrapup/shared';
-import { PendingNamePrompt } from '@/lib/store/useMeetingStore';
+import { PendingNamePrompt, SpeakerSuggestion } from '@/lib/store/useMeetingStore';
 import { getPaletteClass } from './TranscriptLine';
 
 interface NamePromptCardProps {
   pendingPrompts: PendingNamePrompt[];
   speakers: Record<string, SpeakerRecord>;
   roster: string[];
+  suggestions?: SpeakerSuggestion[];
   onRename: (speakerId: SpeakerId, name: string) => void;
   onMerge: (from: SpeakerId, into: SpeakerId) => void;
   onSkip: (speakerId: SpeakerId) => void;
+  onDismissSuggestion?: (key: string) => void;
 }
 
 export function NamePromptCard({
   pendingPrompts,
   speakers,
   roster,
+  suggestions = [],
   onRename,
   onMerge,
-  onSkip
+  onSkip,
+  onDismissSuggestion
 }: NamePromptCardProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [otherInput, setOtherInput] = useState('');
@@ -165,8 +169,67 @@ export function NamePromptCard({
     onSkip
   ]);
 
-  if (!currentPrompt || isUserTypingElsewhere) {
+  const activeSuggestion = suggestions[0] ?? null;
+
+  if ((!currentPrompt && !activeSuggestion) || isUserTypingElsewhere) {
     return null;
+  }
+
+  // Dismissible inline suggestion banner when no prompt is open (or shown above prompt)
+  const suggestionBanner = activeSuggestion ? (
+    <div
+      role="status"
+      className="mx-6 mb-2 rounded-xl bg-amber-950/40 border border-amber-500/40 px-4 py-2.5 flex items-center justify-between gap-3 text-xs md:text-sm"
+    >
+      <div className="text-amber-100 min-w-0">
+        {activeSuggestion.kind === 'merge' && activeSuggestion.targetSpeakerId ? (
+          <span>
+            <span className="font-bold">
+              {resolveSpeaker({ speakerId: activeSuggestion.speakerId }, speakers).displayName}
+            </span>{' '}
+            may be{' '}
+            <span className="font-bold">
+              {resolveSpeaker({ speakerId: activeSuggestion.targetSpeakerId }, speakers).displayName}
+            </span>{' '}
+            again — {activeSuggestion.reason}
+          </span>
+        ) : (
+          <span>
+            <span className="font-bold">
+              {resolveSpeaker({ speakerId: activeSuggestion.speakerId }, speakers).displayName}
+            </span>{' '}
+            may be <span className="font-bold">{activeSuggestion.name}</span> ({activeSuggestion.reason})
+          </span>
+        )}
+      </div>
+      <div className="flex items-center space-x-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            if (activeSuggestion.kind === 'merge' && activeSuggestion.targetSpeakerId) {
+              onMerge(activeSuggestion.speakerId, activeSuggestion.targetSpeakerId);
+            } else if (activeSuggestion.kind === 'name' && activeSuggestion.name) {
+              onRename(activeSuggestion.speakerId, activeSuggestion.name);
+            }
+            onDismissSuggestion?.(activeSuggestion.key);
+          }}
+          className="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/50 font-semibold"
+        >
+          {activeSuggestion.kind === 'merge' ? 'Merge' : 'Use name'}
+        </button>
+        <button
+          type="button"
+          onClick={() => onDismissSuggestion?.(activeSuggestion.key)}
+          className="px-2.5 py-1 rounded-lg text-neutral-400 hover:text-white"
+        >
+          {activeSuggestion.kind === 'merge' ? 'Not her' : 'Dismiss'}
+        </button>
+      </div>
+    </div>
+  ) : null;
+
+  if (!currentPrompt) {
+    return suggestionBanner;
   }
 
   // Collapsed pill ("N unnamed voices")
@@ -198,8 +261,10 @@ export function NamePromptCard({
   };
 
   return (
-    <div
-      data-name-prompt-card="true"
+    <>
+      {suggestionBanner}
+      <div
+        data-name-prompt-card="true"
       role="region"
       aria-label="Identify speaker"
       className="mx-6 mb-3 rounded-2xl bg-neutral-900/95 border border-neutral-700/90 p-4 md:p-5 shadow-2xl space-y-3"
@@ -317,5 +382,6 @@ export function NamePromptCard({
         )}
       </div>
     </div>
+    </>
   );
 }

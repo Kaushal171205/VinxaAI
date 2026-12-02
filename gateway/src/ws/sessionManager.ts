@@ -2,11 +2,13 @@ import crypto from 'node:crypto';
 import { WebSocket } from 'ws';
 import { AudioChannel, SpeakerId, SpeakerRecord, TranscriptEvent, ServerMessage } from '@wrapup/shared';
 import { SttSession, createSttProvider } from '../stt/index.js';
-import { appendSegment, updateMeetingStatus } from '../db/repos/index.js';
+import { appendSegment, updateMeetingStatus, getMeetingById } from '../db/repos/index.js';
 import { config } from '../config.js';
 import { Timeline } from '../timeline/index.js';
-import { SpeakerTracker } from '../diarization/SpeakerTracker.js';
+import { SpeakerTracker, SpeakerNewEvent } from '../diarization/SpeakerTracker.js';
 import { smoothSegments } from '../diarization/smoothing.js';
+import { scoreSplitCandidate, checkSplitWithLlm } from '../diarization/splitDetector.js';
+import { suggestSpeakerNames } from '../diarization/nameSuggester.js';
 
 export interface ActiveSession {
   meetingId: string;
@@ -24,6 +26,11 @@ export interface ActiveSession {
   timeline: Timeline;
   speakerTracker: SpeakerTracker;
   speakerMap: Map<number, string>;
+  roster: string[];
+  lastTabSpeakerId: SpeakerId | null;
+  pendingAfterGap: boolean;
+  checkedSplitSpeakers: Set<SpeakerId>;
+  nameSuggestionTimer: NodeJS.Timeout | null;
   pendingSegments: Array<{
     id: string;
     meetingId: string;
@@ -127,8 +134,13 @@ export class SessionManager {
       userName,
       sharedMicMode: config.SHARED_MIC_MODE
     });
+    let roster: string[] = [];
     try {
       await speakerTracker.restoreFromDb();
+      const meetingRec = await getMeetingById(meetingId);
+      if (meetingRec?.roster) {
+        roster = meetingRec.roster;
+      }
     } catch (err) {
       console.warn('[SessionManager] Failed to restore speakers from DB (continuing fresh):', err);
     }
@@ -151,6 +163,11 @@ export class SessionManager {
       }),
       speakerTracker,
       speakerMap: new Map(),
+      roster,
+      lastTabSpeakerId: null,
+      pendingAfterGap: false,
+      checkedSplitSpeakers: new Set(),
+      nameSuggestionTimer: null,
       pendingSegments: [],
       flushTimer: null,
       latencyHistory: [],
@@ -172,6 +189,11 @@ export class SessionManager {
     session.latencyTimer = setInterval(() => {
       this.emitLatency(session);
     }, 2000);
+
+    // Periodic name suggestion pass (every 2 minutes, non-blocking)
+    session.nameSuggestionTimer = setInterval(() => {
+      this.runNameSuggestionPass(session).catch(() => {});
+    }, 120_000);
 
     // Max duration safety guard (4h)
     session.maxDurationTimer = setTimeout(() => {
@@ -253,6 +275,16 @@ export class SessionManager {
       // 4. Emit 'speaker_new' if this is the first substantive (>= 4 words) FINAL line for this ID
       if (observed.speakerNewEvent) {
         this.broadcastToSession(session, observed.speakerNewEvent);
+        if (channel === 'tab') {
+          this.evaluateSplitSuggestion(session, observed.speakerNewEvent, r.confidence).catch(
+            () => {}
+          );
+        }
+      }
+
+      if (channel === 'tab' && r.isFinal) {
+        session.lastTabSpeakerId = observed.speakerId;
+        session.pendingAfterGap = false;
       }
 
       const segment = res.segment!;
@@ -383,6 +415,7 @@ export class SessionManager {
     if (session.maxDurationTimer) clearTimeout(session.maxDurationTimer);
     if (session.flushTimer) clearInterval(session.flushTimer);
     if (session.latencyTimer) clearInterval(session.latencyTimer);
+    if (session.nameSuggestionTimer) clearInterval(session.nameSuggestionTimer);
 
     // Final segment flush
     await this.flushPendingSegments(session);
@@ -425,6 +458,115 @@ export class SessionManager {
     const session = this.sessions.get(meetingId);
     if (!session) return;
     this.broadcastToSession(session, message);
+  }
+
+  private async evaluateSplitSuggestion(
+    session: ActiveSession,
+    newEvent: SpeakerNewEvent,
+    confidence?: number
+  ): Promise<void> {
+    const newId = newEvent.speaker.id;
+    if (session.checkedSplitSpeakers.has(newId)) return;
+    session.checkedSplitSpeakers.add(newId);
+
+    const finalized = session.timeline.getFinalizedSegments().filter((s) => s.channel === 'tab');
+    const canonicalTabSpeakers = session.speakerTracker
+      .getSpeakers()
+      .filter((s) => s.id.startsWith('tab:') && s.aliasOf === null && s.id !== newId);
+
+    if (canonicalTabSpeakers.length === 0) return;
+
+    let bestCandidate: { speakerId: SpeakerId; score: number; reason: string; borderline: boolean; candidateLabel: string } | null = null;
+
+    for (const cand of canonicalTabSpeakers) {
+      const candSegs = finalized.filter((s) => s.resolvedSpeakerId === cand.id);
+      const lastSeg = candSegs[candSegs.length - 1];
+      if (!lastSeg) continue;
+
+      const res = scoreSplitCandidate({
+        candidateId: cand.id,
+        candidateDisplayName: cand.displayName,
+        candidateLastEndMs: lastSeg.endMs,
+        candidateLastText: lastSeg.text,
+        newSpeakerId: newId,
+        newSpeakerFirstMs: newEvent.speaker.firstSeenMs,
+        newSpeakerFirstText: newEvent.quote,
+        lastActiveTabSpeakerId: session.lastTabSpeakerId,
+        recentAvgConfidence: confidence,
+        canonicalTabCount: canonicalTabSpeakers.length + 1,
+        rosterSize: session.roster.length,
+        afterGap: session.pendingAfterGap
+      });
+
+      if (!bestCandidate || res.score > bestCandidate.score) {
+        bestCandidate = {
+          speakerId: cand.id,
+          score: res.score,
+          reason: res.reason,
+          borderline: res.borderline,
+          candidateLabel: cand.displayName || cand.id
+        };
+      }
+    }
+
+    if (!bestCandidate) return;
+
+    let shouldEmit = bestCandidate.score >= config.SPLIT_SCORE_THRESHOLD;
+    let reason = bestCandidate.reason;
+
+    if (bestCandidate.borderline) {
+      const llm = await checkSplitWithLlm({
+        contextBeforeSilence: finalized.slice(-6).map((s) => ({ speaker: s.speaker, text: s.text })),
+        newSpeakerLines: [{ speaker: newId, text: newEvent.quote }]
+      });
+      if (llm) {
+        shouldEmit = llm.sameSpeaker && llm.confidence >= 0.6;
+        reason = llm.reason;
+      }
+    }
+
+    if (shouldEmit) {
+      this.broadcastToSession(session, {
+        type: 'speaker_suggestion',
+        kind: 'merge',
+        speakerId: newId,
+        targetSpeakerId: bestCandidate.speakerId,
+        reason,
+        evidenceSegmentId: newEvent.triggeringSegmentId
+      });
+    }
+  }
+
+  private async runNameSuggestionPass(session: ActiveSession): Promise<void> {
+    const finalized = session.timeline
+      .getFinalizedSegments()
+      .filter((s) => Boolean(s.resolvedSpeakerId))
+      .map((s) => ({
+        id: s.id,
+        speakerId: s.resolvedSpeakerId!,
+        text: s.text,
+        startMs: s.startMs,
+        isFinal: s.isFinal
+      }));
+
+    if (finalized.length === 0) return;
+
+    const suggestions = await suggestSpeakerNames({
+      segments: finalized,
+      speakers: session.speakerTracker.getSpeakers(),
+      roster: session.roster
+    });
+
+    for (const s of suggestions) {
+      this.broadcastToSession(session, {
+        type: 'speaker_suggestion',
+        kind: 'name',
+        speakerId: s.speakerId,
+        name: s.name,
+        reason: `Spoken as "${s.evidenceQuote}"`,
+        evidenceSegmentId: s.evidenceSegmentId
+      });
+    }
   }
 
   private broadcastToSession(session: ActiveSession, message: ServerMessage): void {

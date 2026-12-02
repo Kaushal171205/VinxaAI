@@ -42,6 +42,14 @@ export interface StreamClientCallbacks {
     quote: string;
   }) => void;
   onSpeakerUpdated?: (speakers: SpeakerRecord[]) => void;
+  onSpeakerSuggestion?: (suggestion: {
+    kind: 'merge' | 'name';
+    speakerId: string;
+    targetSpeakerId?: string;
+    name?: string;
+    reason: string;
+    evidenceSegmentId: string;
+  }) => void;
 }
 
 interface BufferedAudioFrame {
@@ -205,6 +213,15 @@ export class StreamClient {
               });
             } else if (msg.type === 'speaker_updated') {
               this.callbacks.onSpeakerUpdated?.(msg.speakers);
+            } else if (msg.type === 'speaker_suggestion') {
+              this.callbacks.onSpeakerSuggestion?.({
+                kind: msg.kind,
+                speakerId: msg.speakerId,
+                targetSpeakerId: msg.targetSpeakerId,
+                name: msg.name,
+                reason: msg.reason,
+                evidenceSegmentId: msg.evidenceSegmentId
+              });
             } else if (msg.type === 'error') {
               if (
                 msg.code === 'INVALID_TOKEN' ||

@@ -177,6 +177,11 @@ describe('Gate M1: Speaker Registry API & Public Share Integration', () => {
         deps: { persistSpeaker: async () => {}, loadSpeakers: async () => [] }
       }),
       speakerMap: new Map(),
+      roster: [],
+      lastTabSpeakerId: null,
+      pendingAfterGap: false,
+      checkedSplitSpeakers: new Set(),
+      nameSuggestionTimer: null,
       pendingSegments: [],
       flushTimer: null,
       latencyHistory: [],
