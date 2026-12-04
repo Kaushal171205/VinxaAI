@@ -18,6 +18,7 @@ import {
   requireWorkspaceOwner,
   setOwnerCookie
 } from './auth.js';
+import { answerProjectQuestion } from '../rag/projectAskService.js';
 
 const UuidSchema = z.string().uuid();
 
@@ -41,6 +42,19 @@ const MoveMeetingsSchema = z.object({
 
 const RestoreWorkspaceSchema = z.object({
   key: z.string().trim()
+});
+
+const ProjectAskBodySchema = z.object({
+  question: z.string().trim().min(2).max(500),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        content: z.string().max(2000)
+      })
+    )
+    .max(8)
+    .optional()
 });
 
 export async function registerProjectRoutes(fastify: FastifyInstance): Promise<void> {
@@ -274,5 +288,75 @@ export async function registerProjectRoutes(fastify: FastifyInstance): Promise<v
       offset: Number.isFinite(offset) ? offset : 0
     });
     return reply.send(data);
+  });
+
+  /**
+   * POST /projects/:id/ask
+   * Owner-authenticated project-wide RAG Q&A (SSE streaming or JSON).
+   */
+  fastify.post<{ Params: { id: string } }>('/projects/:id/ask', async (req, reply) => {
+    const auth = await requireWorkspaceOwner(req, reply);
+    if (!auth) return;
+
+    if (!checkRegistryRateLimit(`project-ask:${auth.ownerTokenHash}`, 40)) {
+      return reply.status(429).send({ code: 'RATE_LIMIT_EXCEEDED', message: 'Too many requests.' });
+    }
+
+    if (!UuidSchema.safeParse(req.params.id).success) {
+      return reply.status(404).send({ code: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
+    }
+
+    const project = await getProjectByIdForOwner(req.params.id, auth.ownerTokenHash);
+    if (!project) {
+      return reply.status(404).send({ code: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
+    }
+
+    const parsed = ProjectAskBodySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.status(400).send({ code: 'INVALID_BODY', message: 'Invalid question payload.' });
+    }
+
+    const accept = req.headers.accept ?? '';
+    const query = req.query as Record<string, string | undefined> | undefined;
+    const isStream = query?.stream === '1' || query?.stream === 'true' || accept.includes('text/event-stream');
+
+    if (!isStream) {
+      const result = await answerProjectQuestion({
+        projectId: project.id,
+        ownerTokenHash: auth.ownerTokenHash,
+        question: parsed.data.question,
+        history: parsed.data.history
+      });
+      return reply.send(result);
+    }
+
+    reply.raw.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'Access-Control-Allow-Origin': req.headers.origin || '*',
+      'Access-Control-Allow-Credentials': 'true'
+    });
+
+    const sendEvent = (payload: unknown) => {
+      reply.raw.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      const result = await answerProjectQuestion({
+        projectId: project.id,
+        ownerTokenHash: auth.ownerTokenHash,
+        question: parsed.data.question,
+        history: parsed.data.history,
+        onStatus: (message) => sendEvent({ type: 'status', message }),
+        onDelta: (delta) => sendEvent({ type: 'delta', delta })
+      });
+      sendEvent({ type: 'done', result });
+    } catch (err) {
+      sendEvent({ type: 'error', message: (err as Error).message });
+    } finally {
+      reply.raw.end();
+    }
+    return reply;
   });
 }

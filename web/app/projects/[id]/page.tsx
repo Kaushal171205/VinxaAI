@@ -16,6 +16,7 @@ import {
 } from '@/lib/projects/api';
 import { ProjectMeetingsTab } from '@/components/projects/ProjectMeetingsTab';
 import { ProjectSettingsTab } from '@/components/projects/ProjectSettingsTab';
+import { ProjectAskTab } from '@/components/projects/ProjectAskTab';
 
 type TabKey = 'meetings' | 'overview' | 'ask' | 'settings';
 
@@ -279,13 +280,14 @@ export default function ProjectDetailPage() {
           </div>
         )}
 
-        {tab === 'ask' && !isUnassigned && (
-          <div className="rounded-card border border-line bg-surface p-8 text-center space-y-2">
-            <h2 className="text-base font-bold text-ink">Ask This Project</h2>
-            <p className="text-xs text-muted">
-              Project-wide hybrid RAG with citations and verification arrives in Milestone P3.
-            </p>
-          </div>
+        {tab === 'ask' && !isUnassigned && project && (
+          <ProjectAskTab
+            projectId={project.id}
+            projectName={project.name}
+            meetingCount={total}
+            topSpeaker={meetings[0]?.speakers?.[0] ?? null}
+            onViewMeetings={() => setTab('meetings')}
+          />
         )}
 
         {tab === 'settings' && !isUnassigned && project && (

@@ -40,7 +40,21 @@ const ConfigSchema = z.object({
   REDIARIZE_DIR: z.string().default('/tmp/wrapup-rediarize'),
   REDIARIZE_MAX_BYTES: z.coerce.number().default(50 * 1024 * 1024),
   REDIARIZE_TTL_HOURS: z.coerce.number().default(2),
-  REDIARIZE_MIN_OVERLAP_CONFIDENCE: z.coerce.number().default(0.7)
+  REDIARIZE_MIN_OVERLAP_CONFIDENCE: z.coerce.number().default(0.7),
+  SPEAKER_FILLER_TOKENS: z
+    .string()
+    .default('yeah,yes,yep,ok,okay,uh,um,hmm,mm,mhm,right,sure,cool,ah,oh')
+    .transform((v) =>
+      v
+        .split(',')
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean)
+    ),
+  HINGLISH_ROMANIZE: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  VECTOR_EXACT_THRESHOLD: z.coerce.number().int().min(0).default(5000)
 });
 
 export const config = ConfigSchema.parse(process.env);

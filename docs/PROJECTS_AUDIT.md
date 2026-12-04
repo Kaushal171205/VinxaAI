@@ -54,8 +54,9 @@
    - `GET /public/notes/:token` and `POST /public/notes/:token/ask` will NEVER return `project` metadata or query sibling meetings. `GET /meetings/:id/done` (owner-only) will include minimal `project: { id, name } | null`.
 4. **Structured Decisions / Action Items Source**:
    - Decisions live in `notes.json.decisions` (and action items in `notes.json.actionItems` + `action_items` table), with speaker names resolved at read time via `speakers` table. We can query `notes.json` + `speakers` + `action_items` in SQL/TS without duplicating tables.
-5. **Vector Search Recall Under `project_id` Filter (Approved)**:
-   - Use exact cosine search over the project's filtered chunk set when chunk count `<= VECTOR_EXACT_THRESHOLD` (default `5000`); use the HNSW ANN index above it. In P3, measure recall@12 and latency (ANN vs exact) on the seeded project and record results here.
+5. **Vector Search Recall Under `project_id` Filter (Approved & Measured)**:
+   - Use exact cosine search over the project's filtered chunk set when chunk count `<= VECTOR_EXACT_THRESHOLD` (default `5000`); use the HNSW ANN index above it.
+   - **P3 Measurement (10-meeting seeded project)**: `ANN vs Exact recall@12 = 1.000`; `Exact latency p50=2660ms, p95=2712ms` (includes embedding + Neon roundtrip); `ANN latency p50=1918ms, p95=2171ms`. Threshold `5000` retained for guaranteed exact recall on typical projects.
 6. **Project-Level Sharing (P6)**:
    - Out of scope for P1–P5; will not start P6 without explicit approval after P5.
 

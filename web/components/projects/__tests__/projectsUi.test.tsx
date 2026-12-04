@@ -5,6 +5,7 @@ import { ProjectCard } from '../ProjectCard';
 import { ProjectMeetingsTab } from '../ProjectMeetingsTab';
 import { MoveMeetingsDialog } from '../MoveMeetingsDialog';
 import { ProjectSettingsTab } from '../ProjectSettingsTab';
+import { ProjectAskTab } from '../ProjectAskTab';
 import { NotesAppBar } from '@/components/notes/NotesHeaderAndNav';
 import { ProjectMeetingItem, ProjectSummary } from '@/lib/projects/api';
 
@@ -154,5 +155,21 @@ describe('P2 Projects UI components', () => {
     );
     expect(publicHtml).not.toContain('Project Alpha');
     expect(publicHtml).not.toContain('/projects');
+  });
+
+  it('ProjectAskTab renders project scope line, suggested chips, and never "Searching all meetings"', () => {
+    const html = renderToStaticMarkup(
+      <ProjectAskTab
+        projectId={SAMPLE_PROJECT.id}
+        projectName="Project Alpha"
+        meetingCount={3}
+        topSpeaker="Priya"
+        onViewMeetings={() => {}}
+      />
+    );
+    expect(html).toContain('Searching ');
+    expect(html).toContain('Project Alpha');
+    expect(html).toContain('Open action items for Priya');
+    expect(html).not.toContain('Searching all meetings');
   });
 });
