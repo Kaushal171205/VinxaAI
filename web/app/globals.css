@@ -16,7 +16,13 @@
   --accent-deep: #0b6b73;
   --mint: #d8f3ee;
   --danger: #ff5a5f;
+  --danger-bg: rgba(255, 90, 95, 0.14);
   --warn: #f6b94a;
+  --warn-bg: rgba(246, 185, 74, 0.14);
+  --success: #34d399;
+  --success-bg: rgba(52, 211, 153, 0.14);
+  --info: #38bdf8;
+  --info-bg: rgba(56, 189, 248, 0.12);
   --paper: #ffffff;
   --paper-ink: #0f2527;
   --paper-muted: #4a6564;
