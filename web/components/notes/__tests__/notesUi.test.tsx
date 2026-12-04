@@ -292,4 +292,62 @@ describe('Notes UI components', () => {
     const html = renderToStaticMarkup(<PublicNotesNotFound />);
     expect(html).toContain('This link is no longer available.');
   });
+
+  it('40-item notes payload renders all decisions and action items cleanly', () => {
+    const payload = makePayload({
+      notes: {
+        title: 'Quarterly Planning',
+        summary: '40-item stress test.',
+        keyPoints: ['20 decisions', '20 action items'],
+        decisions: Array.from({ length: 20 }, (_, i) => ({
+          text: `Decision #${i + 1}`,
+          atMs: 32_000,
+          quote: 'We agreed to ship the dark notes UI on Friday.'
+        })),
+        actionItems: Array.from({ length: 20 }, (_, i) => ({
+          owner: 'Priya',
+          ownerSpeakerId: 'tab:s1',
+          task: `Action #${i + 1}`,
+          due: 'Friday',
+          atMs: 32_000,
+          quote: 'We agreed to ship the dark notes UI on Friday.'
+        })),
+        openQuestions: []
+      }
+    });
+
+    const html = renderToStaticMarkup(<SharedNotesView data={payload} isOwner={true} />);
+    expect(html).toContain('Decision #20');
+    expect(html).toContain('Action #20');
+  });
+
+  it('Dark theme text and status tokens meet WCAG AA (>= 4.5:1) contrast', () => {
+    const luminance = (hex: string) => {
+      const rgb = [1, 3, 5].map((i) => {
+        const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    };
+    const contrast = (fg: string, bg: string) => {
+      const l1 = luminance(fg);
+      const l2 = luminance(bg);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    const pairs: Array<[string, string]> = [
+      ['#e8f4f2', '#0f2527'], // --text on --bg
+      ['#e8f4f2', '#152e30'], // --text on --surface
+      ['#9dbdba', '#152e30'], // --muted on --surface
+      ['#9dbdba', '#10383b'], // --muted on --surface-2
+      ['#2cc6d2', '#152e30'], // --accent on --surface
+      ['#06201f', '#2cc6d2'], // --accent-ink on --accent
+      ['#f6b94a', '#152e30'], // --warn on --surface
+      ['#34d399', '#152e30'], // --success on --surface
+      ['#ff5a5f', '#152e30']  // --danger on --surface
+    ];
+    for (const [fg, bg] of pairs) {
+      expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
 });
