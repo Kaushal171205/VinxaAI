@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { SpeakerId, SpeakerRecord, resolveSpeaker } from '@wrapup/shared';
 import { PendingNamePrompt, SpeakerSuggestion } from '@/lib/store/useMeetingStore';
 import { SpeakerPill } from '@/src/ui';
+import { useOwnerWindow } from './OwnerWindowContext';
 
 export interface NamePromptCardProps {
   pendingPrompts: PendingNamePrompt[];
@@ -28,6 +29,7 @@ export function NamePromptCard({
   onSkip,
   onDismissSuggestion
 }: NamePromptCardProps) {
+  const { ownerDocument, ownerWindow } = useOwnerWindow();
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [otherInput, setOtherInput] = useState('');
   const [showOtherInput, setShowOtherInput] = useState(false);
@@ -80,8 +82,9 @@ export function NamePromptCard({
     existingNamedSpeakers.length > 0;
 
   useEffect(() => {
+    if (!ownerDocument || !ownerWindow) return;
     const checkFocus = () => {
-      const el = document.activeElement as HTMLElement | null;
+      const el = ownerDocument.activeElement as HTMLElement | null;
       const inCard = el?.closest('[data-name-prompt-card="true"]');
       const isTextField =
         el?.tagName === 'INPUT' ||
@@ -89,13 +92,13 @@ export function NamePromptCard({
         el?.isContentEditable === true;
       setIsUserTypingElsewhere(Boolean(isTextField && !inCard));
     };
-    window.addEventListener('focusin', checkFocus);
-    window.addEventListener('focusout', checkFocus);
+    ownerWindow.addEventListener('focusin', checkFocus);
+    ownerWindow.addEventListener('focusout', checkFocus);
     return () => {
-      window.removeEventListener('focusin', checkFocus);
-      window.removeEventListener('focusout', checkFocus);
+      ownerWindow.removeEventListener('focusin', checkFocus);
+      ownerWindow.removeEventListener('focusout', checkFocus);
     };
-  }, []);
+  }, [ownerDocument, ownerWindow]);
 
   useEffect(() => {
     setOtherInput('');
@@ -112,10 +115,10 @@ export function NamePromptCard({
   }, [currentPrompt?.speakerId, currentPrompt?.triggeringSegmentId]);
 
   useEffect(() => {
-    if (!currentPrompt || isCollapsed || isUserTypingElsewhere) return;
+    if (!currentPrompt || isCollapsed || isUserTypingElsewhere || !ownerDocument || !ownerWindow) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      const active = document.activeElement as HTMLElement | null;
+      const active = ownerDocument.activeElement as HTMLElement | null;
       if (active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA') {
         if (e.key === 'Escape') {
           (active as HTMLElement).blur();
@@ -148,8 +151,8 @@ export function NamePromptCard({
       }
     };
 
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    ownerWindow.addEventListener('keydown', onKeyDown);
+    return () => ownerWindow.removeEventListener('keydown', onKeyDown);
   }, [
     currentPrompt,
     isCollapsed,
@@ -160,7 +163,9 @@ export function NamePromptCard({
     usedNames,
     onRename,
     onMerge,
-    onSkip
+    onSkip,
+    ownerDocument,
+    ownerWindow
   ]);
 
   const activeSuggestion = suggestions[0] ?? null;

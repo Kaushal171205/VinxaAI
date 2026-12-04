@@ -594,7 +594,9 @@ export default function RecordPage() {
       <MiniWindow
         ref={miniWindowRef}
         isOpen={isMiniWindowOpen}
+        connectionState={store.connectionState}
         recordingTimeMs={recordingTimeMs}
+        onPopupFallbackToast={(msg) => setToastMessage(msg)}
         lines={resolvedLines}
         speakers={store.speakers}
         roster={store.roster}

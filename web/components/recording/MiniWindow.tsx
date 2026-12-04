@@ -1,178 +1,190 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  forwardRef,
+  useImperativeHandle
+} from 'react';
 import { createPortal } from 'react-dom';
-import { SpeakerId, SpeakerRecord, resolveSpeaker } from '@wrapup/shared';
-import { PendingNamePrompt, ResolvedTranscriptLine } from '@/lib/store/useMeetingStore';
+import { SpeakerId, SpeakerRecord } from '@wrapup/shared';
+import {
+  PendingNamePrompt,
+  ResolvedTranscriptLine,
+  SpeakerSuggestion
+} from '@/lib/store/useMeetingStore';
+import { ConnectionState } from '@/lib/stream/StreamClient';
+import { copyStylesToPiPDocument, waitForPiPFonts } from './pipStyles';
+import { OwnerWindowProvider } from './OwnerWindowContext';
+import { CompactMiniContent } from './CompactMiniContent';
 
-interface MiniWindowProps {
+export interface MiniWindowHandle {
+  open: (opts?: { allowPopupFallback?: boolean }) => Promise<boolean>;
+}
+
+export interface MiniWindowProps {
   recordingTimeMs: number;
+  connectionState?: ConnectionState;
   lines: ResolvedTranscriptLine[];
   speakers: Record<string, SpeakerRecord>;
   roster: string[];
   pendingPrompts: PendingNamePrompt[];
+  suggestions?: SpeakerSuggestion[];
   onRenameSpeaker: (speakerId: SpeakerId, name: string) => void;
   onMergeSpeaker: (from: SpeakerId, into: SpeakerId) => void;
   onSkipPrompt: (speakerId: SpeakerId) => void;
+  onDismissSuggestion?: (key: string) => void;
   isMicMuted?: boolean;
   onToggleMicMute?: () => void;
   onHighlight: () => void;
   onStop: () => void;
   isOpen: boolean;
   onClose: () => void;
+  onPopupFallbackToast?: (message: string) => void;
+  disablePiPForTest?: boolean;
 }
 
-export function MiniWindow({
-  recordingTimeMs,
-  lines,
-  speakers,
-  roster,
-  pendingPrompts,
-  onRenameSpeaker,
-  onMergeSpeaker,
-  onSkipPrompt,
-  isMicMuted = false,
-  onToggleMicMute,
-  onHighlight,
-  onStop,
-  isOpen,
-  onClose
-}: MiniWindowProps) {
+export const MiniWindow = forwardRef<MiniWindowHandle, MiniWindowProps>(function MiniWindow(
+  {
+    recordingTimeMs,
+    connectionState = 'live',
+    lines,
+    speakers,
+    roster,
+    pendingPrompts,
+    suggestions = [],
+    onRenameSpeaker,
+    onMergeSpeaker,
+    onSkipPrompt,
+    onDismissSuggestion,
+    onHighlight,
+    onStop,
+    isOpen,
+    onClose,
+    onPopupFallbackToast,
+    disablePiPForTest = false
+  },
+  ref
+) {
   const [pipWindow, setPipWindow] = useState<Window | null>(null);
   const fallbackWindowRef = useRef<Window | null>(null);
-  const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
-
-  const totalSeconds = Math.floor(recordingTimeMs / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  const timeFormatted = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  const bcRef = useRef<BroadcastChannel | null>(null);
+  const wasOpenRef = useRef(isOpen);
 
   const last3Lines = lines.slice(-3);
-  const activePrompt = pendingPrompts[0] ?? null;
 
-  const usedNames = new Set(
-    Object.values(speakers)
-      .filter((s) => s.aliasOf === null && s.displayName?.trim())
-      .map((s) => s.displayName!.trim().toLowerCase())
-  );
-  const canonicalTabCount = Object.values(speakers).filter(
-    (s) => s.id.startsWith('tab:') && s.aliasOf === null
-  ).length;
-  const availableRoster = roster.filter((r) => !usedNames.has(r.trim().toLowerCase()));
-  const existingNamed = Object.values(speakers)
-    .filter(
-      (s) =>
-        s.aliasOf === null &&
-        s.id !== activePrompt?.speakerId &&
-        Boolean(s.displayName?.trim())
-    )
-    .map((s) => ({
-      id: s.id,
-      name: resolveSpeaker({ speakerId: s.id }, speakers).displayName
-    }));
-  const isRosterFull =
-    roster.length > 0 &&
-    (canonicalTabCount > roster.length || availableRoster.length === 0) &&
-    existingNamed.length > 0;
-
+  // Sync BroadcastChannel for /mini popup fallback
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const channel = new BroadcastChannel('wrapup_mini_channel');
-    broadcastChannelRef.current = channel;
+    if (typeof BroadcastChannel === 'undefined') return;
+    const bc = new BroadcastChannel('wrapup_mini_channel');
+    bcRef.current = bc;
 
-    channel.onmessage = (event) => {
-      if (event.data?.type === 'highlight') {
-        onHighlight();
-      } else if (event.data?.type === 'stop') {
-        onStop();
-      } else if (event.data?.type === 'rename_speaker') {
+    bc.onmessage = (event) => {
+      if (event.data?.type === 'highlight') onHighlight();
+      else if (event.data?.type === 'stop') onStop();
+      else if (event.data?.type === 'rename_speaker' && event.data.speakerId && event.data.name) {
         onRenameSpeaker(event.data.speakerId, event.data.name);
-      } else if (event.data?.type === 'merge_speaker') {
+      } else if (event.data?.type === 'merge_speaker' && event.data.from && event.data.into) {
         onMergeSpeaker(event.data.from, event.data.into);
-      } else if (event.data?.type === 'skip_prompt') {
+      } else if (event.data?.type === 'skip_prompt' && event.data.speakerId) {
         onSkipPrompt(event.data.speakerId);
+      } else if (event.data?.type === 'dismiss_suggestion' && event.data.key) {
+        onDismissSuggestion?.(event.data.key);
       }
     };
 
     return () => {
-      channel.close();
-      broadcastChannelRef.current = null;
+      bc.close();
+      bcRef.current = null;
     };
-  }, [onHighlight, onStop, onRenameSpeaker, onMergeSpeaker, onSkipPrompt]);
+  }, [onHighlight, onStop, onRenameSpeaker, onMergeSpeaker, onSkipPrompt, onDismissSuggestion]);
 
   useEffect(() => {
-    if (broadcastChannelRef.current) {
-      broadcastChannelRef.current.postMessage({
+    if (bcRef.current && fallbackWindowRef.current && !fallbackWindowRef.current.closed) {
+      bcRef.current.postMessage({
         type: 'sync',
         recordingTimeMs,
+        connectionState,
         lines: last3Lines,
         speakers,
         roster,
-        pendingPrompts
+        pendingPrompts,
+        suggestions
       });
     }
-  }, [recordingTimeMs, last3Lines, speakers, roster, pendingPrompts]);
+  }, [recordingTimeMs, connectionState, last3Lines, speakers, roster, pendingPrompts, suggestions]);
 
-  const openPiP = useCallback(async () => {
-    if (typeof window === 'undefined') return;
-
-    const win = window as unknown as {
-      documentPictureInPicture?: {
-        requestWindow: (opts: { width: number; height: number }) => Promise<Window>;
-      };
-    };
-
-    if ('documentPictureInPicture' in window && win.documentPictureInPicture) {
-      try {
-        const pip = await win.documentPictureInPicture.requestWindow({
-          width: 380,
-          height: 300
-        });
-
-        Array.from(document.styleSheets).forEach((sheet) => {
-          try {
-            if (sheet.cssRules) {
-              const style = pip.document.createElement('style');
-              style.textContent = Array.from(sheet.cssRules)
-                .map((r) => r.cssText)
-                .join('');
-              pip.document.head.appendChild(style);
-            }
-          } catch {
-            if (sheet.href) {
-              const link = pip.document.createElement('link');
-              link.rel = 'stylesheet';
-              link.href = sheet.href;
-              pip.document.head.appendChild(link);
-            }
-          }
-        });
-
-        pip.document.body.className = 'bg-neutral-950 text-white font-sans antialiased m-0 p-0 overflow-hidden';
-        pip.addEventListener('pagehide', () => {
-          setPipWindow(null);
-          onClose();
-        });
-
-        setPipWindow(pip);
-        return;
-      } catch (err) {
-        console.warn('[MiniWindow] Document PiP failed, falling back to window.open:', err);
+  const openPiP = useCallback(
+    async (opts?: { allowPopupFallback?: boolean }): Promise<boolean> => {
+      if (typeof window === 'undefined') return false;
+      if (pipWindow || (fallbackWindowRef.current && !fallbackWindowRef.current.closed)) {
+        return true;
       }
-    }
 
-    const popup = window.open(
-      '/mini',
-      'wrapup_mini',
-      'width=380,height=300,resizable=yes,scrollbars=no,status=no'
-    );
-    fallbackWindowRef.current = popup;
-  }, [onClose]);
+      const win = window as unknown as {
+        documentPictureInPicture?: {
+          requestWindow: (opts: { width: number; height: number }) => Promise<Window>;
+        };
+      };
+
+      if (!disablePiPForTest && 'documentPictureInPicture' in window && win.documentPictureInPicture) {
+        try {
+          const pip = await win.documentPictureInPicture.requestWindow({
+            width: 380,
+            height: 260
+          });
+
+          copyStylesToPiPDocument(document, pip.document);
+          await waitForPiPFonts(pip.document, 300);
+
+          pip.document.body.className = 'bg-stage text-ink font-sans antialiased m-0 p-0 overflow-hidden h-screen';
+
+          const handleClose = () => {
+            setPipWindow(null);
+            onClose();
+          };
+          pip.addEventListener('pagehide', handleClose, { once: true });
+          pip.addEventListener('unload', handleClose, { once: true });
+
+          setPipWindow(pip);
+          return true;
+        } catch (err) {
+          console.warn('[MiniWindow] Document PiP failed:', err);
+        }
+      }
+
+      if (opts?.allowPopupFallback === false) {
+        return false;
+      }
+
+      const popup = window.open(
+        '/mini',
+        'wrapup_mini',
+        'width=380,height=260,resizable=yes,scrollbars=no,status=no'
+      );
+      if (!popup) {
+        onPopupFallbackToast?.('Floating PiP blocked by browser — keep this tab open.');
+        onClose();
+        return false;
+      }
+      fallbackWindowRef.current = popup;
+      onPopupFallbackToast?.('Floating PiP unavailable — opened mini popup window.');
+      return true;
+    },
+    [disablePiPForTest, onClose, onPopupFallbackToast, pipWindow]
+  );
+
+  useImperativeHandle(ref, () => ({ open: openPiP }), [openPiP]);
 
   useEffect(() => {
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+
     if (isOpen && !pipWindow && !fallbackWindowRef.current) {
-      openPiP();
-    } else if (!isOpen) {
+      void openPiP();
+    } else if (wasOpen && !isOpen) {
       if (pipWindow) {
         pipWindow.close();
         setPipWindow(null);
@@ -196,110 +208,23 @@ export function MiniWindow({
   if (!pipWindow) return null;
 
   return createPortal(
-    <div className="flex flex-col h-full justify-between p-3 bg-neutral-950 text-white select-none">
-      {/* Mini Header: REC dot + Timer */}
-      <div className="flex items-center justify-between border-b border-neutral-800 pb-2">
-        <div className="flex items-center space-x-2">
-          <span className="relative flex h-2.5 w-2.5">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500"></span>
-          </span>
-          <span className="text-xs font-bold uppercase tracking-wider text-rose-400">REC</span>
-        </div>
-        <div className="font-mono text-sm font-bold text-neutral-200 tabular-nums">
-          {timeFormatted}
-        </div>
-      </div>
-
-      {/* Last 3 transcript lines */}
-      <div className="flex-1 my-2 overflow-hidden flex flex-col justify-end space-y-1.5 text-xs">
-        {last3Lines.length === 0 ? (
-          <p className="text-neutral-500 italic text-center py-4">Listening for speech...</p>
-        ) : (
-          last3Lines.map((line) => (
-            <div key={line.id} className="truncate">
-              <span className="font-bold text-cyan-400 mr-1.5">[{line.displayName}]:</span>
-              <span className={line.isFinal ? 'text-neutral-200' : 'text-neutral-400 italic'}>
-                {line.text}
-              </span>
-            </div>
-          ))
-        )}
-      </div>
-
-      {/* Compact NamePromptCard (roster chips only) */}
-      {activePrompt && (
-        <div className="mb-2 p-2 rounded-lg bg-neutral-900 border border-neutral-700 space-y-1.5">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-semibold text-amber-300">
-              {isRosterFull ? 'Already named?' : 'New voice detected'}
-            </span>
-            <button
-              type="button"
-              onClick={() => onSkipPrompt(activePrompt.speakerId)}
-              className="text-neutral-400 hover:text-white"
-            >
-              Skip
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-1">
-            {isRosterFull
-              ? existingNamed.map((spk) => (
-                  <button
-                    key={spk.id}
-                    type="button"
-                    onClick={() => onMergeSpeaker(activePrompt.speakerId, spk.id)}
-                    className="px-2 py-0.5 rounded bg-cyan-950 text-cyan-200 border border-cyan-700 text-[11px] font-semibold"
-                  >
-                    {spk.name}
-                  </button>
-                ))
-              : availableRoster.map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    onClick={() => onRenameSpeaker(activePrompt.speakerId, name)}
-                    className="px-2 py-0.5 rounded bg-cyan-950 text-cyan-200 border border-cyan-700 text-[11px] font-semibold"
-                  >
-                    {name}
-                  </button>
-                ))}
-          </div>
-        </div>
-      )}
-
-      {/* Mini Controls: Mute, Highlight & Stop */}
-      <div className="flex items-center space-x-2 pt-2 border-t border-neutral-800">
-        {onToggleMicMute && (
-          <button
-            onClick={onToggleMicMute}
-            className={`py-1.5 px-2.5 rounded text-xs font-bold flex items-center justify-center space-x-1 border transition-colors ${
-              isMicMuted
-                ? 'bg-rose-500/30 hover:bg-rose-500/40 text-rose-200 border-rose-500'
-                : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border-neutral-700'
-            }`}
-            title="Toggle Mic Mute"
-          >
-            <span>{isMicMuted ? '🔇' : '🎙️'}</span>
-            <span>{isMicMuted ? 'Muted' : 'Mic'}</span>
-          </button>
-        )}
-        <button
-          onClick={onHighlight}
-          className="flex-1 py-1.5 px-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/50 rounded text-xs font-bold flex items-center justify-center space-x-1"
-        >
-          <span>★</span>
-          <span>Highlight</span>
-        </button>
-        <button
-          onClick={onStop}
-          className="flex-1 py-1.5 px-2 bg-rose-600 hover:bg-rose-500 text-white rounded text-xs font-bold flex items-center justify-center space-x-1"
-        >
-          <span>■</span>
-          <span>Stop</span>
-        </button>
-      </div>
-    </div>,
+    <OwnerWindowProvider ownerDocument={pipWindow.document} ownerWindow={pipWindow}>
+      <CompactMiniContent
+        recordingTimeMs={recordingTimeMs}
+        connectionState={connectionState}
+        lines={lines}
+        speakers={speakers}
+        roster={roster}
+        pendingPrompts={pendingPrompts}
+        suggestions={suggestions}
+        onRenameSpeaker={onRenameSpeaker}
+        onMergeSpeaker={onMergeSpeaker}
+        onSkipPrompt={onSkipPrompt}
+        onDismissSuggestion={onDismissSuggestion}
+        onHighlight={onHighlight}
+        onStop={onStop}
+      />
+    </OwnerWindowProvider>,
     pipWindow.document.body
   );
-}
+});
