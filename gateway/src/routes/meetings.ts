@@ -25,6 +25,7 @@ import {
   hashOwnerToken,
   isValidOwnerTokenFormat,
   mintOwnerToken,
+  requireOwnerToken,
   setOwnerCookie
 } from './auth.js';
 import { sessionManager } from '../ws/sessionManager.js';
@@ -155,6 +156,17 @@ export async function registerMeetingRoutes(fastify: FastifyInstance): Promise<v
       .where(eq(meetings.id, meeting.id));
 
     return reply.send({ claimed: true, meetingId: meeting.id });
+  });
+
+  /**
+   * DELETE /meetings/:id
+   * Permanently deletes an owner's meeting (cascades to segments, notes, chunks, action items).
+   */
+  fastify.delete<{ Params: { id: string } }>('/meetings/:id', async (req, reply) => {
+    if (!(await requireOwnerToken(req, reply))) return;
+    await sessionManager.teardownSession(req.params.id, 'meeting_deleted');
+    await db.delete(meetings).where(eq(meetings.id, req.params.id));
+    return reply.send({ deleted: true, meetingId: req.params.id });
   });
 
   /**

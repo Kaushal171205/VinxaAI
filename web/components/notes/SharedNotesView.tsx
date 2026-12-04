@@ -21,7 +21,7 @@ import {
 } from './NotesSections';
 import { TranscriptReadOnly } from './TranscriptReadOnly';
 import { EvidenceDrawer } from './EvidenceDrawer';
-import { AskCard, ShareCard, SpeakersCard } from './RightRailCards';
+import { AskCard, ProjectAssignCard, ShareCard, SpeakersCard } from './RightRailCards';
 
 export type { SharedNotesPayload, PublicMeetingMeta, PublicSpeaker, PublicSegment, PublicMoment } from './types';
 
@@ -41,6 +41,9 @@ export interface SharedNotesViewProps {
   onRenameSpeaker?: (speakerId: SpeakerId, name: string) => Promise<void>;
   onMergeSpeaker?: (from: SpeakerId, into: SpeakerId) => Promise<void>;
   onRetryNotes?: () => Promise<void>;
+  projects?: Array<{ id: string; name: string }>;
+  onMoveToProject?: (projectId: string | null) => Promise<void>;
+  onCreateProject?: (name: string) => Promise<void>;
   rediarizationSlot?: React.ReactNode;
 }
 
@@ -60,6 +63,9 @@ export function SharedNotesView({
   onRenameSpeaker,
   onMergeSpeaker,
   onRetryNotes,
+  projects = [],
+  onMoveToProject,
+  onCreateProject,
   rediarizationSlot
 }: SharedNotesViewProps) {
   const { meeting, speakers, notes, segments, moments } = data;
@@ -217,6 +223,7 @@ export function SharedNotesView({
         title={notes?.title || meeting.title}
         isOwner={isOwner}
         hasShareLink={Boolean(shareUrl)}
+        project={isOwner ? meeting.project ?? null : null}
         onShareClick={() => {
           document.getElementById('share-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }}
@@ -249,14 +256,14 @@ export function SharedNotesView({
       <SectionNav items={navItems} activeId={activeSection} />
 
       <main
-        className={`mx-auto px-4 sm:px-6 py-8 ${
+        className={`mx-auto px-4 sm:px-6 py-8 sm:py-10 ${
           isOwner
-            ? 'max-w-7xl grid grid-cols-1 lg:grid-cols-[minmax(0,800px)_360px] gap-8 items-start justify-between'
-            : 'max-w-[760px] space-y-8'
+            ? 'max-w-7xl grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-8 items-start'
+            : 'max-w-[780px] space-y-9'
         }`}
       >
         {/* Main Notes Column */}
-        <div className="space-y-8 min-w-0">
+        <div className="space-y-9 min-w-0">
           {notes?.degraded && (
             <div className="rounded-2xl border border-warn/40 bg-warn-bg px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-ink">
               <span>Short notes only (AI final pass degraded). Full transcript is preserved below.</span>
@@ -398,6 +405,15 @@ export function SharedNotesView({
         {/* Right Rail (Owner View) */}
         {isOwner && (
           <aside className="no-print space-y-5 lg:sticky lg:top-28">
+            {onMoveToProject && (
+              <ProjectAssignCard
+                projects={projects}
+                currentProjectId={meeting.project?.id ?? null}
+                onMoveToProject={onMoveToProject}
+                onCreateProject={onCreateProject}
+              />
+            )}
+
             <ShareCard
               shareUrl={shareUrl}
               shareExpiresAt={shareExpiresAt}

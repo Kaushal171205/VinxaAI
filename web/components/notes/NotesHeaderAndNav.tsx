@@ -14,6 +14,7 @@ export interface NotesAppBarProps {
   onOpenPublicPage?: () => void;
   onPrint: () => void;
   hasShareLink?: boolean;
+  project?: { id: string; name: string } | null;
 }
 
 export function NotesAppBar({
@@ -24,7 +25,8 @@ export function NotesAppBar({
   onCopyMarkdown,
   onOpenPublicPage,
   onPrint,
-  hasShareLink = false
+  hasShareLink = false,
+  project = null
 }: NotesAppBarProps) {
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -49,7 +51,19 @@ export function NotesAppBar({
             </Link>
           )}
           <nav aria-label="Breadcrumb" className="hidden sm:flex items-center gap-2 text-xs text-muted min-w-0">
-            <span>Meetings</span>
+            {isOwner && project ? (
+              <>
+                <Link href="/projects" className="hover:text-ink">
+                  Projects
+                </Link>
+                <span aria-hidden="true">/</span>
+                <Link href={`/projects/${project.id}`} className="hover:text-ink truncate max-w-[140px]">
+                  {project.name}
+                </Link>
+              </>
+            ) : (
+              <span>Meetings</span>
+            )}
             <span aria-hidden="true">/</span>
             <span className="text-ink font-medium truncate max-w-[260px]">{title}</span>
           </nav>

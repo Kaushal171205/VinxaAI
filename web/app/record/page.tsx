@@ -53,11 +53,13 @@ export default function RecordPage() {
           userName?: string;
           language?: string;
           roster?: string[];
+          projectId?: string | null;
         };
         if (parsed.title) setTitleInput(parsed.title);
         if (parsed.userName) setUserNameInput(parsed.userName);
         if (parsed.language) setLanguageInput(parsed.language);
         if (Array.isArray(parsed.roster)) setRosterList(parsed.roster);
+        if (parsed.projectId) setProjectIdInput(parsed.projectId);
       }
     } catch {
       // Ignore invalid prefill
@@ -75,6 +77,7 @@ export default function RecordPage() {
   const [latencyTraces, setLatencyTraces] = useState<SpeakerLatencyTraceRow[]>([]);
   const [showLatencyDebug, setShowLatencyDebug] = useState(false);
   const [scriptMode, setScriptMode] = useState<'hinglish' | 'original'>('hinglish');
+  const [projectIdInput, setProjectIdInput] = useState<string | null>(null);
   const [highlightedTimeMs, setHighlightedTimeMs] = useState<number | null>(null);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -314,12 +317,14 @@ export default function RecordPage() {
       const gatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8080';
       const createRes = await fetch(`${gatewayUrl}/meetings`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: titleInput,
           userName: userNameInput,
           language: languageInput,
-          roster: rosterList
+          roster: rosterList,
+          ...(projectIdInput ? { projectId: projectIdInput } : {})
         })
       });
 

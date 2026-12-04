@@ -283,9 +283,32 @@ describe('Notes UI components', () => {
 
     // Owner controls & internal tokens must never appear in public SSR HTML
     expect(html).not.toContain('Share Notes');
+    expect(html).not.toContain('Save to Project');
     expect(html).not.toContain('Link revoked');
     expect(html).not.toContain('wrapup_owner_token');
     expect(html).not.toContain('Send selected to Jira');
+  });
+
+  it('Owner view renders Save to Project selector when onMoveToProject is provided', () => {
+    const payload = makePayload({
+      meeting: {
+        ...makePayload().meeting,
+        project: { id: 'p1', name: 'Project Alpha' }
+      }
+    });
+    const html = renderToStaticMarkup(
+      <SharedNotesView
+        data={payload}
+        isOwner={true}
+        projects={[{ id: 'p1', name: 'Project Alpha' }]}
+        onMoveToProject={async () => {}}
+        onCreateProject={async () => {}}
+      />
+    );
+    expect(html).toContain('Save to Project');
+    expect(html).toContain('Project Alpha');
+    expect(html).toContain('Unassigned (no project)');
+    expect(html).toContain('+ New project…');
   });
 
   it('Public not-found view renders plain unavailable message with no data', () => {

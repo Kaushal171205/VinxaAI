@@ -80,6 +80,7 @@ export default function MeetingDonePage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [rediarizationProposal, setRediarizationProposal] =
     useState<RediarizationProposalView | null>(null);
+  const [projectsList, setProjectsList] = useState<Array<{ id: string; name: string }>>([]);
 
   const gatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8080';
 
@@ -123,6 +124,22 @@ export default function MeetingDonePage() {
     }
   }, [gatewayUrl, meetingId, getAuthHeaders]);
 
+  const fetchProjectsList = useCallback(async () => {
+    try {
+      const res = await fetch(`${gatewayUrl}/projects`, {
+        credentials: 'include',
+        headers: getAuthHeaders()
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { projects?: Array<{ id: string; name: string }> };
+      if (Array.isArray(data.projects)) {
+        setProjectsList(data.projects.map((p) => ({ id: p.id, name: p.name })));
+      }
+    } catch {
+      // Optional; ignore if offline
+    }
+  }, [gatewayUrl, getAuthHeaders]);
+
   const pollUntilNotesReady = useCallback(
     async (isCancelled: () => boolean) => {
       setGenerationFailed(false);
@@ -163,11 +180,12 @@ export default function MeetingDonePage() {
     }
 
     void init();
+    void fetchProjectsList();
     return () => {
       cancelled = true;
       unsub();
     };
-  }, [meetingId, pollUntilNotesReady]);
+  }, [meetingId, pollUntilNotesReady, fetchProjectsList]);
 
   const showFeedback = (msg: string) => {
     setCopiedMsg(msg);
@@ -263,6 +281,34 @@ export default function MeetingDonePage() {
     if (res.ok) {
       await fetchDoneData();
       showFeedback('Speakers merged');
+    }
+  };
+
+  const handleMoveToProject = async (projectId: string | null) => {
+    const res = await fetch(`${gatewayUrl}/projects/move`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ meetingIds: [meetingId], projectId })
+    });
+    if (res.ok) {
+      await fetchDoneData();
+      const targetName = projectsList.find((p) => p.id === projectId)?.name;
+      showFeedback(projectId ? `Saved to ${targetName || 'project'}` : 'Moved to Unassigned');
+    }
+  };
+
+  const handleCreateAndAssignProject = async (name: string) => {
+    const res = await fetch(`${gatewayUrl}/projects`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify({ name })
+    });
+    if (res.ok) {
+      const created = (await res.json()) as { id: string; name: string };
+      setProjectsList((prev) => [{ id: created.id, name: created.name }, ...prev]);
+      await handleMoveToProject(created.id);
     }
   };
 
@@ -495,6 +541,9 @@ export default function MeetingDonePage() {
         onRenameSpeaker={handleRenameSpeaker}
         onMergeSpeaker={handleMergeSpeaker}
         onRetryNotes={handleRetryNotes}
+        projects={projectsList}
+        onMoveToProject={handleMoveToProject}
+        onCreateProject={handleCreateAndAssignProject}
         rediarizationSlot={rediarizationSlot}
       />
     </div>

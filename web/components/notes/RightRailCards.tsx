@@ -7,6 +7,114 @@ import { SpeakerPill } from '@/src/ui';
 import { AskPanel } from './AskPanel';
 import { PublicSpeaker, SpeakerTalkStat } from './types';
 
+export function ProjectAssignCard({
+  projects,
+  currentProjectId,
+  onMoveToProject,
+  onCreateProject
+}: {
+  projects: Array<{ id: string; name: string }>;
+  currentProjectId: string | null;
+  onMoveToProject: (projectId: string | null) => Promise<void>;
+  onCreateProject?: (name: string) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState('');
+
+  const handleSelectChange = async (value: string) => {
+    if (value === '__new__') {
+      setCreating(true);
+      return;
+    }
+    setBusy(true);
+    try {
+      await onMoveToProject(value === '' ? null : value);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newName.trim();
+    if (!trimmed || !onCreateProject) return;
+    setBusy(true);
+    try {
+      await onCreateProject(trimmed);
+      setNewName('');
+      setCreating(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section id="save-to-project" className="rounded-card border border-line bg-surface p-5 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor="done-project-select" className="text-xs font-bold uppercase tracking-eyebrow text-accent">
+          Save to Project
+        </label>
+        {currentProjectId && (
+          <Link
+            href={`/projects/${currentProjectId}`}
+            className="text-[11px] font-semibold text-accent hover:underline"
+          >
+            Open project →
+          </Link>
+        )}
+      </div>
+
+      <select
+        id="done-project-select"
+        disabled={busy}
+        value={currentProjectId ?? ''}
+        onChange={(e) => void handleSelectChange(e.target.value)}
+        className="w-full rounded-input border border-line bg-surface-2 px-3 py-2 text-xs text-ink focus:outline-none focus:ring-2 focus:ring-accent"
+      >
+        <option value="">Unassigned (no project)</option>
+        {projects.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+        {onCreateProject && <option value="__new__">+ New project…</option>}
+      </select>
+
+      {creating && (
+        <form onSubmit={(e) => void handleCreate(e)} className="flex items-center gap-2">
+          <input
+            type="text"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="Project name"
+            maxLength={60}
+            aria-label="New project name"
+            className="flex-1 min-w-0 rounded-input border border-line bg-surface-2 px-2.5 py-1.5 text-xs text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent"
+          />
+          <button
+            type="submit"
+            disabled={busy || !newName.trim()}
+            className="rounded-pill bg-accent text-accent-ink px-3 py-1.5 text-xs font-bold disabled:opacity-50"
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCreating(false);
+              setNewName('');
+            }}
+            className="rounded-pill border border-line px-2.5 py-1.5 text-xs text-muted hover:text-ink"
+          >
+            Cancel
+          </button>
+        </form>
+      )}
+    </section>
+  );
+}
+
 export function ShareCard({
   shareUrl,
   shareExpiresAt,

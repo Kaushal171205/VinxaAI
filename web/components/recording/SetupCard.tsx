@@ -15,6 +15,10 @@ export interface SetupCardProps {
   onStartRecording: () => void;
   onOpenPreflight?: () => void;
   errorMessage?: string | null;
+  projects?: Array<{ id: string; name: string }>;
+  selectedProjectId?: string;
+  onChangeProjectId?: (val: string) => void;
+  onQuickCreateProject?: (name: string) => Promise<void>;
 }
 
 export function SetupCard({
@@ -28,11 +32,17 @@ export function SetupCard({
   onChangeRoster,
   onStartRecording,
   onOpenPreflight,
-  errorMessage
+  errorMessage,
+  projects = [],
+  selectedProjectId = '',
+  onChangeProjectId,
+  onQuickCreateProject
 }: SetupCardProps) {
   const [showAddInput, setShowAddInput] = useState(false);
   const [draftName, setDraftName] = useState('');
   const [hasConsent, setHasConsent] = useState(true);
+  const [creatingProj, setCreatingProj] = useState(false);
+  const [newProjName, setNewProjName] = useState('');
 
   const handleAddName = (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,6 +98,62 @@ export function SetupCard({
             <option value="hinglish">Hindi-Hinglish</option>
           </Select>
         </div>
+
+        {onChangeProjectId && (
+          <div className="space-y-2">
+            <Select
+              label="Project (optional)"
+              value={selectedProjectId}
+              onChange={(e) => {
+                if (e.target.value === '__new__') {
+                  setCreatingProj(true);
+                } else {
+                  onChangeProjectId(e.target.value);
+                }
+              }}
+            >
+              <option value="">Unassigned (no project)</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+              {onQuickCreateProject && <option value="__new__">+ New project…</option>}
+            </Select>
+            {creatingProj && onQuickCreateProject && (
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={newProjName}
+                  onChange={(e) => setNewProjName(e.target.value)}
+                  placeholder="New project name"
+                  maxLength={60}
+                  aria-label="New project name"
+                  className="flex-1 rounded-input border border-paper-line bg-white px-3 py-1.5 text-xs text-paper-ink"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={async () => {
+                    if (!newProjName.trim()) return;
+                    await onQuickCreateProject(newProjName.trim());
+                    setNewProjName('');
+                    setCreatingProj(false);
+                  }}
+                >
+                  Create
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setCreatingProj(false)}
+                  className="text-xs text-paper-muted hover:text-paper-ink"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Roster chips */}
         <div className="space-y-2">

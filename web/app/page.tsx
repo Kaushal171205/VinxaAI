@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Card, Eyebrow, Tag } from '@/src/ui';
 import { SetupCard } from '@/components/recording/SetupCard';
 import { PreflightModal } from '@/components/recording/PreflightModal';
+import { createProjectApi, fetchProjects } from '@/lib/projects/api';
 
 const SETUP_PREFILL_KEY = 'wrapup_setup_prefill';
 
@@ -15,6 +16,8 @@ export default function HomePage() {
   const [userName, setUserName] = useState('Ravi');
   const [language, setLanguage] = useState('multi');
   const [roster, setRoster] = useState<string[]>(['Priya', 'Arjun', 'Meera']);
+  const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>('');
   const [isPreflightOpen, setIsPreflightOpen] = useState(false);
   const [isUnsupportedBrowser, setIsUnsupportedBrowser] = useState(false);
 
@@ -24,13 +27,22 @@ export default function HomePage() {
       Boolean(navigator.mediaDevices?.getDisplayMedia) &&
       'AudioWorkletNode' in window;
     setIsUnsupportedBrowser(!supported);
+    fetchProjects(false)
+      .then((res) => setProjects(res.projects.map((p) => ({ id: p.id, name: p.name }))))
+      .catch(() => {});
   }, []);
 
   const handleStart = () => {
     if (typeof window !== 'undefined') {
       sessionStorage.setItem(
         SETUP_PREFILL_KEY,
-        JSON.stringify({ title, userName, language, roster })
+        JSON.stringify({
+          title,
+          userName,
+          language,
+          roster,
+          projectId: selectedProjectId || null
+        })
       );
     }
     router.push('/record');
@@ -53,6 +65,9 @@ export default function HomePage() {
             <a href="#how-it-works" className="rounded-pill bg-mint/60 hover:bg-mint text-accent-deep px-3.5 py-1.5">
               How it works
             </a>
+            <Link href="/projects" className="rounded-pill bg-mint/60 hover:bg-mint text-accent-deep px-3.5 py-1.5">
+              Projects
+            </Link>
             <Link href="/ask" className="rounded-pill bg-mint/60 hover:bg-mint text-accent-deep px-3.5 py-1.5">
               Past meetings
             </Link>
@@ -108,6 +123,14 @@ export default function HomePage() {
               onChangeUserName={setUserName}
               onChangeLanguage={setLanguage}
               onChangeRoster={setRoster}
+              projects={projects}
+              selectedProjectId={selectedProjectId}
+              onChangeProjectId={setSelectedProjectId}
+              onQuickCreateProject={async (name) => {
+                const created = await createProjectApi({ name });
+                setProjects((prev) => [{ id: created.id, name: created.name }, ...prev]);
+                setSelectedProjectId(created.id);
+              }}
               onStartRecording={handleStart}
               onOpenPreflight={() => setIsPreflightOpen(true)}
             />

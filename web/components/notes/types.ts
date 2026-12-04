@@ -7,6 +7,7 @@ export interface PublicMeetingMeta {
   status: string;
   language: string;
   allowPublicAsk?: boolean;
+  project?: { id: string; name: string } | null;
 }
 
 export interface PublicSpeaker {
