@@ -3,12 +3,63 @@
 @tailwind utilities;
 
 :root {
-  --foreground-rgb: 15, 23, 42;
-  --background-rgb: 248, 250, 252;
+  --bg: #0f2527;
+  --surface: #152e30;
+  --surface-2: #10383b;
+  --line: #24484b;
+  --line-soft: #2f5a5d;
+  --text: #e8f4f2;
+  --muted: #9dbdba;
+  --muted-2: #7fa3a1;
+  --accent: #2cc6d2;
+  --accent-ink: #06201f;
+  --accent-deep: #0b6b73;
+  --mint: #d8f3ee;
+  --danger: #ff5a5f;
+  --warn: #f6b94a;
+  --paper: #ffffff;
+  --paper-ink: #0f2527;
+  --paper-muted: #4a6564;
+  --paper-line: #e3ecea;
+
+  /* Speaker palette (pill bg / pill text / dot) */
+  --spk-1-bg: #d8f3ee; --spk-1-text: #0b6b73; --spk-1-dot: #2cc6d2;
+  --spk-2-bg: #fdf0d2; --spk-2-text: #8a5a00; --spk-2-dot: #f6b94a;
+  --spk-3-bg: #ece6ff; --spk-3-text: #5b3fb8; --spk-3-dot: #b69cff;
+  --spk-4-bg: #ffe5e0; --spk-4-text: #b3392a; --spk-4-dot: #ff8f7e;
+  --spk-5-bg: #e0eefc; --spk-5-text: #1d5aa8; --spk-5-dot: #6aa7f0;
+  --spk-6-bg: #e0f5e4; --spk-6-text: #1f6b34; --spk-6-dot: #5cc477;
+  --spk-7-bg: #fde5f1; --spk-7-text: #a3306b; --spk-7-dot: #ee7fb6;
+  --spk-8-bg: #e6ecef; --spk-8-text: #3d5159; --spk-8-dot: #8da3ad;
 }
 
 body {
-  color: rgb(var(--foreground-rgb));
-  background: rgb(var(--background-rgb));
+  color: var(--text);
+  background: var(--bg);
+  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
   min-height: 100vh;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #0f2527 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-expand {
+    display: block !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
 }
