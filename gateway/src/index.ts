@@ -5,6 +5,8 @@ import { config } from './config.js';
 import { registerMeetingRoutes } from './routes/meetings.js';
 import { registerSpeakerRoutes } from './routes/speakers.js';
 import { registerPublicRoutes } from './routes/public.js';
+import { registerAskRoutes } from './routes/ask.js';
+import { registerProjectRoutes } from './routes/projects.js';
 import { registerStreamHandler } from './ws/streamHandler.js';
 
 const server = Fastify({
@@ -18,7 +20,9 @@ async function main() {
     // Register CORS to allow browser requests from Next.js web client
     await server.register(cors, {
       origin: true,
-      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS']
+      credentials: true,
+      methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'x-owner-token', 'Authorization']
     });
 
     // Register WebSocket plugin
@@ -39,6 +43,8 @@ async function main() {
     await server.register(registerMeetingRoutes);
     await server.register(registerSpeakerRoutes);
     await server.register(registerPublicRoutes);
+    await server.register(registerAskRoutes);
+    await server.register(registerProjectRoutes);
 
     // Register WebSocket /stream endpoint
     await server.register(registerStreamHandler);

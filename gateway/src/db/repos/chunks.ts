@@ -8,6 +8,8 @@ export interface InsertChunkParams {
   startMs: number;
   endMs: number;
   text: string;
+  kind?: 'transcript' | 'notes';
+  speakers?: string[];
   embedding?: number[];
 }
 
@@ -23,10 +25,20 @@ export async function insertChunks(items: InsertChunkParams[]): Promise<ChunkRec
     startMs: c.startMs,
     endMs: c.endMs,
     text: c.text,
+    kind: c.kind ?? 'transcript',
+    speakers: c.speakers ?? [],
     embedding: c.embedding ?? null
   }));
 
   return await db.insert(chunks).values(values).returning();
+}
+
+export async function replaceMeetingChunks(
+  meetingId: string,
+  items: InsertChunkParams[]
+): Promise<ChunkRecord[]> {
+  await db.delete(chunks).where(eq(chunks.meetingId, meetingId));
+  return insertChunks(items);
 }
 
 /**

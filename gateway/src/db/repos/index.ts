@@ -6,3 +6,4 @@ export * from './notes.js';
 export * from './moments.js';
 export * from './actionItems.js';
 export * from './chunks.js';
+export * from './projects.js';

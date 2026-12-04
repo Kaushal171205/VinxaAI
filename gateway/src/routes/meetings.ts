@@ -5,16 +5,31 @@ import { config } from '../config.js';
 import {
   createMeeting,
   getMeetingById,
+  getProjectByIdForOwner,
   updateMeetingStatus,
+  createShareToken,
   addMoment,
   listMoments,
   listSegments,
   listSpeakersByMeeting,
   saveNotes,
+  saveActionItems,
   renameSpeakerInSegments
 } from '../db/repos/index.js';
+import { db } from '../db/index.js';
+import { meetings } from '../db/schema.js';
+import { eq } from 'drizzle-orm';
+import {
+  checkRegistryRateLimit,
+  extractOwnerToken,
+  hashOwnerToken,
+  isValidOwnerTokenFormat,
+  mintOwnerToken,
+  setOwnerCookie
+} from './auth.js';
 import { sessionManager } from '../ws/sessionManager.js';
-import { createNotesGenerator } from '../llm/NotesAdapter.js';
+import { generateFinalNotes } from '../notes/final.js';
+import { indexMeetingChunks } from '../rag/askService.js';
 import { runPostCallRediarization } from '../diarization/rediarize.js';
 import { SpeakerId } from '@wrapup/shared';
 
@@ -23,6 +38,7 @@ interface CreateMeetingBody {
   language?: string;
   userName?: string;
   roster?: string[];
+  projectId?: string | null;
 }
 
 function signStreamToken(meetingId: string, userName?: string): string {
@@ -44,7 +60,7 @@ export async function registerMeetingRoutes(fastify: FastifyInstance): Promise<v
    * meetingId + short-lived signed JWT stream token.
    */
   fastify.post<{ Body: CreateMeetingBody }>('/meetings', async (req, reply) => {
-    const { title, language, userName, roster } = req.body || {};
+    const { title, language, userName, roster, projectId } = req.body || {};
 
     const cleanRoster = Array.isArray(roster)
       ? roster
@@ -53,27 +69,92 @@ export async function registerMeetingRoutes(fastify: FastifyInstance): Promise<v
           .filter((r) => r.length > 0 && r.length <= 40)
       : [];
 
-    const ownerToken = 'own_' + crypto.randomBytes(16).toString('hex');
-    const ownerTokenHash = crypto.createHash('sha256').update(ownerToken).digest('hex');
+    const incomingToken = extractOwnerToken(req);
+    const ownerToken =
+      incomingToken && isValidOwnerTokenFormat(incomingToken) ? incomingToken : mintOwnerToken();
+    const ownerTokenHash = hashOwnerToken(ownerToken);
+
+    let verifiedProjectId: string | null = null;
+    if (typeof projectId === 'string' && projectId.trim()) {
+      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!uuidRegex.test(projectId.trim())) {
+        return reply.status(400).send({ code: 'INVALID_PROJECT_ID', message: 'Invalid projectId.' });
+      }
+      const proj = await getProjectByIdForOwner(projectId.trim(), ownerTokenHash);
+      if (!proj || proj.archivedAt) {
+        return reply.status(404).send({ code: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
+      }
+      verifiedProjectId = proj.id;
+    }
 
     const meeting = await createMeeting({
       title: title || 'Untitled Meeting',
       ownerTokenHash,
+      projectId: verifiedProjectId,
       language: language || 'en',
       roster: cleanRoster
     });
 
     // Sign a short-lived stream token (1 hour)
     const streamToken = signStreamToken(meeting.id, userName);
+    setOwnerCookie(reply, ownerToken);
 
     return reply.status(201).send({
       meetingId: meeting.id,
       title: meeting.title,
+      projectId: meeting.projectId ?? null,
       roster: meeting.roster,
       streamToken,
       ownerToken,
       streamUrl: `/stream?meetingId=${meeting.id}&token=${streamToken}`
     });
+  });
+
+  /**
+   * POST /meetings/:id/claim
+   * One-time claim for legacy pre-P1 meetings using their per-meeting owner token,
+   * re-assigning ownership to the caller's current workspace owner token.
+   */
+  fastify.post<{
+    Params: { id: string };
+    Body: { legacyToken?: string };
+  }>('/meetings/:id/claim', async (req, reply) => {
+    if (!checkRegistryRateLimit(`claim:${req.ip || '127.0.0.1'}`, 30)) {
+      return reply.status(429).send({ code: 'RATE_LIMIT_EXCEEDED', message: 'Too many requests.' });
+    }
+
+    const workspaceToken = extractOwnerToken(req);
+    if (!workspaceToken || !isValidOwnerTokenFormat(workspaceToken)) {
+      return reply.status(401).send({ code: 'UNAUTHORIZED', message: 'Valid workspace owner token required.' });
+    }
+
+    const legacyToken = typeof req.body?.legacyToken === 'string' ? req.body.legacyToken.trim() : '';
+    if (!legacyToken) {
+      return reply.status(400).send({ code: 'MISSING_LEGACY_TOKEN', message: 'legacyToken is required.' });
+    }
+
+    const meeting = await getMeetingById(req.params.id);
+    if (!meeting) {
+      return reply.status(404).send({ code: 'MEETING_NOT_FOUND', message: 'Meeting not found.' });
+    }
+
+    const providedHash = hashOwnerToken(legacyToken);
+    const expectedBuf = Buffer.from(meeting.ownerTokenHash, 'hex');
+    const providedBuf = Buffer.from(providedHash, 'hex');
+    if (
+      expectedBuf.length !== providedBuf.length ||
+      !crypto.timingSafeEqual(expectedBuf, providedBuf)
+    ) {
+      return reply.status(401).send({ code: 'UNAUTHORIZED', message: 'Invalid legacy token.' });
+    }
+
+    const nextHash = hashOwnerToken(workspaceToken);
+    await db
+      .update(meetings)
+      .set({ ownerTokenHash: nextHash })
+      .where(eq(meetings.id, meeting.id));
+
+    return reply.send({ claimed: true, meetingId: meeting.id });
   });
 
   /**
@@ -126,44 +207,85 @@ export async function registerMeetingRoutes(fastify: FastifyInstance): Promise<v
       return reply.status(404).send({ error: 'Meeting not found' });
     }
 
-    // Teardown live active session (flushes pending segments to DB)
-    await sessionManager.teardownSession(id, 'user_stopped');
+    // Teardown STT & flush pending segments while keeping WS open for notes progress/ready events
+    await sessionManager.teardownSession(id, 'user_stopped', false);
 
     // Update meeting status in PostgreSQL
     const updated = await updateMeetingStatus(id, 'completed', new Date());
 
-    // Generate notes using current speaker state (non-blocking error handling)
+    // Generate notes using running_summary + tail segments & evidence verification
     let generatedNotes = null;
+    let shareToken: string | null = meeting.shareToken ?? null;
     try {
-      const [segs, speakersList] = await Promise.all([
+      const [segs, speakersList, freshMeeting] = await Promise.all([
         listSegments(id),
-        listSpeakersByMeeting(id)
+        listSpeakersByMeeting(id),
+        getMeetingById(id)
       ]);
-      const generator = createNotesGenerator();
-      generatedNotes = await generator.generateNotes({
+      const result = await generateFinalNotes({
         title: meeting.title,
-        lines: segs.map((s) => ({
+        segments: segs.map((s) => ({
           speakerId: (s.speakerId || (s.channel === 'mic' ? 'mic:0' : 'tab:0')) as SpeakerId,
           segmentSpeakerOverride: (s.segmentSpeakerOverride as SpeakerId | null) ?? null,
           startMs: s.startMs,
+          endMs: s.endMs ?? undefined,
           text: s.text
         })),
-        speakers: speakersList
+        speakers: speakersList,
+        runningSummary: freshMeeting?.runningSummary ?? meeting.runningSummary,
+        meetingDate: meeting.startedAt,
+        notesLanguage: meeting.language,
+        onStatus: (message) => {
+          sessionManager.broadcastToMeeting(id, {
+            type: 'status',
+            status: 'generating_notes',
+            message
+          });
+        }
       });
-      await saveNotes(id, generatedNotes);
+      generatedNotes = result.notes;
+
+      await Promise.all([
+        saveNotes(id, generatedNotes),
+        saveActionItems(
+          id,
+          generatedNotes.actionItems.map((item) => ({
+            task: item.task,
+            owner: item.owner,
+            ownerSpeakerId: item.ownerSpeakerId ?? null,
+            dueDate: item.due,
+            atMs: item.atMs
+          }))
+        )
+      ]);
+
+      if (!shareToken) {
+        shareToken = await createShareToken(id);
+      }
+
+      sessionManager.broadcastToMeeting(id, {
+        type: 'notes_ready',
+        notes: generatedNotes,
+        shareUrl: `/n/${shareToken}`
+      });
     } catch (err) {
       fastify.log.error(err, 'Failed to generate notes on stop');
+    } finally {
+      sessionManager.closeMeetingSockets(id, 'user_stopped');
     }
 
-    // Background post-call re-diarization AFTER notes are saved (non-blocking, fails silently)
+    // Background post-call re-diarization & RAG chunk indexing AFTER notes are saved (non-blocking)
     runPostCallRediarization(id).catch(() => {});
+    indexMeetingChunks(id).catch((err) => fastify.log.warn(err, 'Background RAG chunk indexing failed'));
 
     return reply.send({
       success: true,
       meetingId: updated.id,
       status: updated.status,
       endedAt: updated.endedAt,
-      notes: generatedNotes
+      notes: generatedNotes,
+      shareToken,
+      shareUrl: shareToken ? `/n/${shareToken}` : null
     });
   });
 

@@ -7,6 +7,7 @@ export interface CreateMeetingParams {
   id?: string;
   title?: string;
   ownerTokenHash: string;
+  projectId?: string | null;
   language?: string;
   roster?: string[];
 }
@@ -21,6 +22,7 @@ export async function createMeeting(params: CreateMeetingParams): Promise<Meetin
       ...(params.id ? { id: params.id } : {}),
       title: params.title || 'Untitled Meeting',
       ownerTokenHash: params.ownerTokenHash,
+      projectId: params.projectId ?? null,
       language: params.language || 'en',
       roster: params.roster ?? [],
       status: 'recording'
@@ -80,6 +82,31 @@ export async function createShareToken(meetingId: string, expiresInDays?: number
   }
 
   return token;
+}
+
+/**
+ * Updates expiration on a meeting's share token (creating one if none exists)
+ */
+export async function setShareExpiry(
+  meetingId: string,
+  days: number | null
+): Promise<{ shareToken: string; shareExpiresAt: Date | null }> {
+  const existing = await getMeetingById(meetingId);
+  if (!existing) {
+    throw new Error(`Meeting not found for id: ${meetingId}`);
+  }
+  const token = existing.shareToken || nanoid(24);
+  const shareExpiresAt =
+    typeof days === 'number' && days > 0
+      ? new Date(Date.now() + days * 24 * 60 * 60 * 1000)
+      : null;
+
+  await db
+    .update(meetings)
+    .set({ shareToken: token, shareExpiresAt })
+    .where(eq(meetings.id, meetingId));
+
+  return { shareToken: token, shareExpiresAt };
 }
 
 /**

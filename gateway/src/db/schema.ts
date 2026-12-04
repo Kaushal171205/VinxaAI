@@ -1,15 +1,41 @@
 
-import { pgTable, uuid, text, timestamp, integer, jsonb, vector, primaryKey } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, text, timestamp, integer, jsonb, vector, primaryKey, boolean } from 'drizzle-orm/pg-core';
 import type { Notes, SpeakerEditPayload } from '@wrapup/shared';
 
 /**
+ * projects table
+ * id uuid pk, owner_token_hash, name, description, color_index, summary_cache, created_at, updated_at, archived_at
+ */
+export const projects = pgTable('projects', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  ownerTokenHash: text('owner_token_hash').notNull(),
+  name: text('name').notNull(),
+  description: text('description'),
+  colorIndex: integer('color_index').default(0).notNull(),
+  summaryCache: jsonb('summary_cache').$type<{
+    summary: string;
+    citations: Array<{ meetingId: string; meetingTitle: string }>;
+    meetingIds: string[];
+  }>(),
+  summaryGeneratedAt: timestamp('summary_generated_at', { withTimezone: true }),
+  summaryStale: boolean('summary_stale').default(false).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  archivedAt: timestamp('archived_at', { withTimezone: true })
+});
+
+export type Project = typeof projects.$inferSelect;
+export type NewProject = typeof projects.$inferInsert;
+
+/**
  * meetings table
- * id uuid, title, owner_token_hash, started_at, ended_at, status, share_token unique nullable, share_expires_at nullable, running_summary jsonb, language
+ * id uuid, title, owner_token_hash, project_id nullable fk, started_at, ended_at, status, share_token unique nullable, share_expires_at nullable, running_summary jsonb, language
  */
 export const meetings = pgTable('meetings', {
   id: uuid('id').defaultRandom().primaryKey(),
   title: text('title').notNull().default('Untitled Meeting'),
   ownerTokenHash: text('owner_token_hash').notNull(),
+  projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
   startedAt: timestamp('started_at', { withTimezone: true }).defaultNow().notNull(),
   endedAt: timestamp('ended_at', { withTimezone: true }),
   status: text('status').notNull().default('recording'), // 'recording' | 'processing' | 'completed'
@@ -18,7 +44,8 @@ export const meetings = pgTable('meetings', {
   runningSummary: jsonb('running_summary'),
   language: text('language').notNull().default('en'),
   roster: jsonb('roster').$type<string[]>().default([]).notNull(),
-  rediarizationProposal: jsonb('rediarization_proposal')
+  rediarizationProposal: jsonb('rediarization_proposal'),
+  allowPublicAsk: boolean('allow_public_ask').default(false).notNull()
 });
 
 export type Meeting = typeof meetings.$inferSelect;
@@ -153,6 +180,8 @@ export const chunks = pgTable('chunks', {
   startMs: integer('start_ms').notNull(),
   endMs: integer('end_ms').notNull(),
   text: text('text').notNull(),
+  kind: text('kind').notNull().default('transcript'),
+  speakers: jsonb('speakers').$type<string[]>().default([]).notNull(),
   embedding: vector('embedding', { dimensions: 1536 })
 });
 
