@@ -7,6 +7,7 @@ import { EvidenceDrawer } from '../EvidenceDrawer';
 import { ShareCard } from '../RightRailCards';
 import { SharedNotesView } from '../SharedNotesView';
 import { SharedNotesPayload } from '../types';
+import PublicNotesNotFound from '@/app/n/[token]/not-found';
 
 function makePayload(overrides?: Partial<SharedNotesPayload>): SharedNotesPayload {
   return {
@@ -266,5 +267,29 @@ describe('Notes UI components', () => {
     expect(html).toContain('Line three before target.');
     expect(html).toContain('Line one after target.');
     expect(html).toContain('Open in full transcript');
+  });
+
+  it('Public SSR view renders complete notes without owner controls or internal tokens', () => {
+    const payload = makePayload();
+    const html = renderToStaticMarkup(
+      <SharedNotesView data={payload} isOwner={false} publicToken="public-tok-xyz" />
+    );
+
+    expect(html).toContain('Weekly Sync');
+    expect(html).toContain('Shipped dark notes UI plan.');
+    expect(html).toContain('Ship dark notes UI on Friday');
+    expect(html).toContain('Verify contrast ratios');
+    expect(html).toContain('We agreed to ship the dark notes UI on Friday.');
+
+    // Owner controls & internal tokens must never appear in public SSR HTML
+    expect(html).not.toContain('Share Notes');
+    expect(html).not.toContain('Link revoked');
+    expect(html).not.toContain('wrapup_owner_token');
+    expect(html).not.toContain('Send selected to Jira');
+  });
+
+  it('Public not-found view renders plain unavailable message with no data', () => {
+    const html = renderToStaticMarkup(<PublicNotesNotFound />);
+    expect(html).toContain('This link is no longer available.');
   });
 });

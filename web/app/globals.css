@@ -56,9 +56,32 @@ body {
 }
 
 @media print {
+  @page {
+    margin: 14mm;
+  }
+  html,
   body {
     background: #ffffff !important;
     color: #0f2527 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .bg-stage,
+  .bg-surface,
+  .bg-surface-2 {
+    background: #ffffff !important;
+    color: #0f2527 !important;
+  }
+  .border-line,
+  .border-line-soft {
+    border-color: #d8e2e0 !important;
+  }
+  .text-ink,
+  .text-accent {
+    color: #0f2527 !important;
+  }
+  .text-muted {
+    color: #4a6564 !important;
   }
   .no-print {
     display: none !important;
@@ -67,5 +90,17 @@ body {
     display: block !important;
     max-height: none !important;
     overflow: visible !important;
+  }
+  .break-inside-avoid {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
   }
 }
