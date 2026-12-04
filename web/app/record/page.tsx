@@ -2,21 +2,28 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
-import { SpeakerId } from '@wrapup/shared';
+import { useRouter } from 'next/navigation';
+import { Notes, SpeakerId } from '@wrapup/shared';
+import { beginPendingStop, publishStopStatus, StopResultPayload } from '@/lib/stream/pendingStop';
 import { useMeetingStore, useResolvedSegments } from '@/lib/store/useMeetingStore';
 import { captureMic } from '@/lib/audio/captureMic';
 import { captureTab } from '@/lib/audio/captureTab';
 import { AudioPipeline } from '@/lib/audio/AudioPipeline';
 import { StreamClient } from '@/lib/stream/StreamClient';
 import { TopBar } from '@/components/recording/TopBar';
-import { TranscriptView } from '@/components/recording/TranscriptView';
-import { MomentsTimeline } from '@/components/recording/MomentsTimeline';
-import { MiniWindow } from '@/components/recording/MiniWindow';
+import { TranscriptPanel } from '@/components/recording/TranscriptPanel';
+import { MiniWindow, MiniWindowHandle } from '@/components/recording/MiniWindow';
+import { Card, Eyebrow, Meter, getSpeakerPalette } from '@/src/ui';
+import { resolveSpeaker } from '@wrapup/shared';
 import { PreflightModal } from '@/components/recording/PreflightModal';
 import { SilentTabWarning } from '@/components/recording/SilentTabWarning';
 import { Toast } from '@/components/recording/Toast';
 import { NamePromptCard } from '@/components/recording/NamePromptCard';
 import { PreStopReviewModal } from '@/components/recording/PreStopReviewModal';
+import {
+  SpeakerLatencyDebugPanel,
+  SpeakerLatencyTraceRow
+} from '@/components/recording/SpeakerLatencyDebugPanel';
 import {
   RediarizationBanner,
   RediarizationProposalView
@@ -24,6 +31,7 @@ import {
 import { NoTabAudioError, CaptureCancelledError, PermissionDeniedError } from '@/lib/audio/errors';
 
 export default function RecordPage() {
+  const router = useRouter();
   const store = useMeetingStore();
   const resolvedLines = useResolvedSegments();
 
@@ -41,6 +49,10 @@ export default function RecordPage() {
   const [tabDisconnectedAtMs, setTabDisconnectedAtMs] = useState<number | null>(null);
   const [rediarizationProposal, setRediarizationProposal] =
     useState<RediarizationProposalView | null>(null);
+  const [generatedNotes, setGeneratedNotes] = useState<Notes | null>(null);
+  const [latencyTraces, setLatencyTraces] = useState<SpeakerLatencyTraceRow[]>([]);
+  const [showLatencyDebug, setShowLatencyDebug] = useState(false);
+  const [scriptMode, setScriptMode] = useState<'hinglish' | 'original'>('hinglish');
   const [highlightedTimeMs, setHighlightedTimeMs] = useState<number | null>(null);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -51,6 +63,7 @@ export default function RecordPage() {
 
   const pipelineRef = useRef<AudioPipeline | null>(null);
   const streamClientRef = useRef<StreamClient | null>(null);
+  const miniWindowRef = useRef<MiniWindowHandle | null>(null);
 
   // Recording Timer Interval
   useEffect(() => {
@@ -71,6 +84,31 @@ export default function RecordPage() {
       if (interval) clearInterval(interval);
     };
   }, [step]);
+
+  // A new unnamed voice or suggestion asks for a name inside PiP.
+  useEffect(() => {
+    if (
+      step !== 'recording' ||
+      (store.pendingNamePrompts.length === 0 && store.speakerSuggestions.length === 0)
+    ) {
+      return;
+    }
+    void miniWindowRef.current?.open().then((opened) => {
+      if (opened) setIsMiniWindowOpen(true);
+    });
+  }, [step, store.pendingNamePrompts.length, store.speakerSuggestions.length]);
+
+  // Auto-advance from Pre-Stop Review to 'stopped' once all unnamed speakers are named/merged
+  useEffect(() => {
+    if (!isPreStopReviewOpen) return;
+    const hasUnnamed = Object.values(store.speakers).some(
+      (s) => s.id.startsWith('tab:') && s.aliasOf === null && !s.displayName?.trim()
+    );
+    if (!hasUnnamed) {
+      setIsPreStopReviewOpen(false);
+      setStep('stopped');
+    }
+  }, [isPreStopReviewOpen, store.speakers]);
 
   // Poll briefly for background post-call re-diarization proposal after Stop
   useEffect(() => {
@@ -115,27 +153,32 @@ export default function RecordPage() {
     setIsMiniWindowOpen(false);
   }, []);
 
-  // Stop Recording Workflow: immediately trigger background notes generation,
-  // and show Pre-Stop review if unnamed canonical tab speakers remain.
+  // Stop Recording Workflow: immediately trigger background notes generation
+  // and navigate to /meetings/[id]/done (shows instant transcript + notes skeleton).
   const handleStopRecording = useCallback(async () => {
     handleCleanTeardown();
 
-    const hasUnnamed = Object.values(store.speakers).some(
-      (s) => s.id.startsWith('tab:') && s.aliasOf === null && !s.displayName?.trim()
-    );
-    if (hasUnnamed) {
-      setIsPreStopReviewOpen(true);
-    } else {
-      setStep('stopped');
+    if (store.meetingId) {
+      if (store.ownerToken && typeof document !== 'undefined') {
+        document.cookie = `wrapup_owner_token=${encodeURIComponent(store.ownerToken)}; path=/; SameSite=Lax`;
+      }
+      const gatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8080';
+      const stopPromise = fetch(`${gatewayUrl}/meetings/${store.meetingId}/stop`, {
+        method: 'POST'
+      })
+        .then((res) => (res.ok ? (res.json() as Promise<StopResultPayload>) : null))
+        .catch((err) => {
+          console.error('Failed to notify gateway of stop:', err);
+          return null;
+        });
+
+      beginPendingStop(store.meetingId, stopPromise);
+      router.push(`/meetings/${store.meetingId}/done`);
+      return;
     }
 
-    if (store.meetingId) {
-      const gatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8080';
-      fetch(`${gatewayUrl}/meetings/${store.meetingId}/stop`, {
-        method: 'POST'
-      }).catch((err) => console.error('Failed to notify gateway of stop:', err));
-    }
-  }, [handleCleanTeardown, store.meetingId, store.speakers]);
+    setStep('stopped');
+  }, [handleCleanTeardown, router, store.meetingId, store.ownerToken]);
 
   // Toggle Microphone Mute
   const handleToggleMicMute = useCallback(() => {
@@ -240,6 +283,10 @@ export default function RecordPage() {
     startTimeRef.current = Date.now();
     setRecordingTimeMs(0);
 
+    // Open Document PiP immediately while the user click gesture is still active
+    // (never fall back to window.open new tab automatically on start).
+    const pipPromise = miniWindowRef.current?.open({ allowPopupFallback: false });
+
     try {
       // 1. Create Meeting in PostgreSQL via gateway REST API
       const gatewayUrl = process.env.NEXT_PUBLIC_GATEWAY_URL || 'http://localhost:8080';
@@ -259,6 +306,9 @@ export default function RecordPage() {
       }
 
       const { meetingId, streamToken, ownerToken, roster } = await createRes.json();
+      if (ownerToken && typeof document !== 'undefined') {
+        document.cookie = `wrapup_owner_token=${encodeURIComponent(ownerToken)}; path=/; SameSite=Lax`;
+      }
       store.setMeetingMetadata({
         meetingId,
         streamToken,
@@ -311,8 +361,27 @@ export default function RecordPage() {
         onError: (err) => {
           setErrorMessage(err.message);
         },
+        onStatus: (status, details) => {
+          if (status === 'generating_notes' && typeof details === 'string') {
+            publishStopStatus(details);
+          } else if (
+            status === 'speaker_latency_trace' &&
+            details &&
+            typeof details === 'object' &&
+            'traces' in details &&
+            Array.isArray((details as { traces?: unknown }).traces)
+          ) {
+            setLatencyTraces((details as { traces: SpeakerLatencyTraceRow[] }).traces);
+          }
+        },
         onConnectionState: (state) => {
           store.setConnectionState(state);
+        },
+        onSpeakerHint: (payload) => {
+          store.upsertTentativeSpeaker(payload.speaker);
+        },
+        onSpeakerRetracted: (payload) => {
+          store.retractTentativeSpeaker(payload.speakerId, payload.mergedIntoId);
         },
         onSpeakerNew: (payload) => {
           store.enqueueSpeakerNew(payload);
@@ -377,6 +446,11 @@ export default function RecordPage() {
       await pipeline.start(micStream, tabStream);
       pipeline.setMicMuted(store.isMicMuted);
       setStep('recording');
+      if (pipPromise) {
+        void pipPromise.then((opened) => {
+          if (opened) setIsMiniWindowOpen(true);
+        });
+      }
     } catch (err: unknown) {
       if (err instanceof NoTabAudioError) {
         setErrorMessage(err.message);
@@ -496,15 +570,18 @@ export default function RecordPage() {
 
       {/* Mini Window Picture-in-Picture */}
       <MiniWindow
+        ref={miniWindowRef}
         isOpen={isMiniWindowOpen}
         recordingTimeMs={recordingTimeMs}
         lines={resolvedLines}
         speakers={store.speakers}
         roster={store.roster}
         pendingPrompts={store.pendingNamePrompts}
+        suggestions={store.speakerSuggestions}
         onRenameSpeaker={handleRenameSpeaker}
         onMergeSpeaker={handleMergeSpeaker}
         onSkipPrompt={(speakerId) => store.dismissNamePrompt(speakerId)}
+        onDismissSuggestion={(key) => store.dismissSpeakerSuggestion(key)}
         isMicMuted={store.isMicMuted}
         onToggleMicMute={handleToggleMicMute}
         onHighlight={handleHighlight}
@@ -676,10 +753,9 @@ export default function RecordPage() {
         </main>
       )}
 
-      {/* STEP 2: Live Recording View (Projector-Ready Screen) */}
+      {/* STEP 2: Live Recording View (Dark Stage + White Paper + 330px Sidebar) */}
       {step === 'recording' && (
-        <div className="flex-1 flex flex-col min-h-screen">
-          {/* Top Bar with Title, Timer, REC dot, Pill, Level Meters, Pop out, Highlight, Stop */}
+        <div className="flex-1 flex flex-col min-h-screen bg-stage text-ink">
           <TopBar
             title={store.title}
             recordingTimeMs={recordingTimeMs}
@@ -689,25 +765,28 @@ export default function RecordPage() {
             tabLevel={store.tabLevel}
             isMicMuted={store.isMicMuted}
             onToggleMicMute={handleToggleMicMute}
+            scriptMode={scriptMode}
+            onToggleScriptMode={() =>
+              setScriptMode((m) => (m === 'hinglish' ? 'original' : 'hinglish'))
+            }
+            onToggleLatencyDebug={() => setShowLatencyDebug((v) => !v)}
             onHighlight={handleHighlight}
             onPopOut={() => setIsMiniWindowOpen(true)}
             onStop={handleStopRecording}
           />
 
-          {/* Warning Banner if tab audio goes silent > 8s */}
           <SilentTabWarning
             micLevel={store.micLevel}
             tabLevel={store.tabLevel}
           />
 
-          {/* Mic / Tab Disconnect Recovery Banners */}
           {micDisconnectedAtMs !== null && (
-            <div className="bg-rose-950/70 border-b border-rose-700/70 px-6 py-2.5 flex items-center justify-between text-xs md:text-sm text-rose-100">
+            <div className="bg-danger/15 border-b border-danger/40 px-6 py-2.5 flex items-center justify-between text-xs md:text-sm text-ink">
               <span>Mic disconnected, reconnect?</span>
               <button
                 type="button"
                 onClick={handleReconnectMic}
-                className="px-3.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+                className="px-3.5 py-1 rounded-pill bg-danger text-white font-semibold"
               >
                 Reconnect Mic
               </button>
@@ -715,48 +794,123 @@ export default function RecordPage() {
           )}
 
           {tabDisconnectedAtMs !== null && (
-            <div className="bg-amber-950/70 border-b border-amber-700/70 px-6 py-2.5 flex items-center justify-between text-xs md:text-sm text-amber-100">
+            <div className="bg-warn/15 border-b border-warn/40 px-6 py-2.5 flex items-center justify-between text-xs md:text-sm text-ink">
               <span>Tab sharing ended — audio from other participants is paused.</span>
               <button
                 type="button"
                 onClick={handleReconnectTab}
-                className="px-3.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold"
+                className="px-3.5 py-1 rounded-pill bg-warn text-accent-ink font-semibold"
               >
                 Share the tab again
               </button>
             </div>
           )}
 
-          {/* Transcript View: memoized lines, gaps, speaker color chips, popover actions, auto-scroll */}
-          <TranscriptView
-            lines={resolvedLines}
-            gaps={store.gaps}
-            speakers={store.speakers}
-            canUndo={store.editStack.length > 0}
-            onRenameSpeaker={handleRenameSpeaker}
-            onMergeSpeaker={handleMergeSpeaker}
-            onReassignLine={handleReassignLine}
-            onUndo={handleUndoSpeakerEdit}
-            highlightedTimeMs={highlightedTimeMs}
-          />
+          <div className="flex-1 grid grid-cols-1 lg:grid-cols-[1fr_330px] gap-6 p-4 sm:p-6 min-h-0">
+            <TranscriptPanel
+              variant="full"
+              lines={resolvedLines}
+              gaps={store.gaps}
+              moments={store.moments}
+              speakers={store.speakers}
+              roster={store.roster}
+              pendingPrompts={isMiniWindowOpen ? [] : store.pendingNamePrompts}
+              suggestions={isMiniWindowOpen ? [] : store.speakerSuggestions}
+              canUndo={store.editStack.length > 0}
+              onRenameSpeaker={handleRenameSpeaker}
+              onMergeSpeaker={handleMergeSpeaker}
+              onReassignLine={handleReassignLine}
+              onUndo={handleUndoSpeakerEdit}
+              onSkipPrompt={(speakerId) => store.dismissNamePrompt(speakerId)}
+              onDismissSuggestion={(key) => store.dismissSpeakerSuggestion(key)}
+              onSelectMoment={(atMs) => setHighlightedTimeMs(atMs)}
+              highlightedTimeMs={highlightedTimeMs}
+            />
 
-          {/* Non-blocking NamePromptCard anchored near bottom of transcript */}
-          <NamePromptCard
-            pendingPrompts={store.pendingNamePrompts}
-            speakers={store.speakers}
-            roster={store.roster}
-            suggestions={store.speakerSuggestions}
-            onRename={handleRenameSpeaker}
-            onMerge={handleMergeSpeaker}
-            onSkip={(speakerId) => store.dismissNamePrompt(speakerId)}
-            onDismissSuggestion={(key) => store.dismissSpeakerSuggestion(key)}
-          />
+            <aside className="space-y-4">
+              <Card className="p-5 space-y-4">
+                <Eyebrow>Audio Sources</Eyebrow>
+                <Meter
+                  label="Your mic"
+                  level={store.micLevel}
+                  statusLabel={store.isMicMuted ? 'Muted' : 'Live'}
+                  barColor="accent"
+                />
+                <Meter
+                  label="Meeting audio"
+                  level={store.tabLevel}
+                  statusLabel={tabDisconnectedAtMs !== null ? 'Paused' : 'Live'}
+                  barColor="warn"
+                />
+              </Card>
 
-          {/* Moments Timeline Strip under transcript */}
-          <MomentsTimeline
-            moments={store.moments}
-            onSelectMoment={(atMs) => setHighlightedTimeMs(atMs)}
-          />
+              <Card className="p-5 space-y-3">
+                <Eyebrow>Speakers</Eyebrow>
+                <div className="space-y-2">
+                  {Object.values(store.speakers)
+                    .filter((s) => s.aliasOf === null)
+                    .sort((a, b) => a.firstSeenMs - b.firstSeenMs)
+                    .map((spk) => {
+                      const resolved = resolveSpeaker({ speakerId: spk.id }, store.speakers);
+                      const palette = getSpeakerPalette(spk.color, spk.id);
+                      const isUnnamed = spk.id.startsWith('tab:') && !spk.displayName?.trim();
+                      return (
+                        <div key={spk.id} className="flex items-center justify-between gap-2 text-sm">
+                          <span className="inline-flex items-center gap-2 min-w-0">
+                            <span
+                              aria-hidden="true"
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: palette.dotVar }}
+                            />
+                            <span className="font-semibold truncate" style={{ color: palette.dotVar }}>
+                              {resolved.displayName}
+                            </span>
+                          </span>
+                          {isUnnamed && (
+                            <span className="text-[11px] px-2 py-0.5 rounded-pill border border-dashed border-line-soft text-muted">
+                              unnamed
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+                <p className="text-xs text-muted pt-1 leading-relaxed">
+                  Click a name on any line to rename, merge or reassign. Ctrl+Z undoes.
+                </p>
+              </Card>
+
+              <Card className="p-5 space-y-3">
+                <Eyebrow>Moments</Eyebrow>
+                {store.moments.length === 0 ? (
+                  <p className="text-xs text-muted">
+                    Press Alt+H to bookmark a key moment.
+                  </p>
+                ) : (
+                  <ul className="space-y-2 text-xs">
+                    {store.moments.map((m) => {
+                      const sec = Math.floor(m.atMs / 1000);
+                      const clock = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+                      return (
+                        <li key={m.id}>
+                          <button
+                            type="button"
+                            onClick={() => setHighlightedTimeMs(m.atMs)}
+                            className="w-full text-left flex items-center gap-2 text-ink hover:text-accent transition-colors"
+                          >
+                            <span className="font-mono text-muted shrink-0">{clock}</span>
+                            <span className="truncate">{m.label}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </Card>
+
+              {showLatencyDebug && <SpeakerLatencyDebugPanel traces={latencyTraces} />}
+            </aside>
+          </div>
         </div>
       )}
 
@@ -826,9 +980,80 @@ export default function RecordPage() {
               }}
             />
 
+            {generatedNotes && (
+              <div className="text-left bg-neutral-950 border border-neutral-800 rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-white">{generatedNotes.title}</h3>
+                  {typeof generatedNotes.verifiedCount === 'number' &&
+                    typeof generatedNotes.totalCount === 'number' && (
+                      <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                        {generatedNotes.verifiedCount} of {generatedNotes.totalCount} items verified
+                      </span>
+                    )}
+                </div>
+
+                {generatedNotes.degraded && (
+                  <div className="text-xs px-3 py-2 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                    Fallback notes shown (AI final pass degraded). Full transcript is preserved below.
+                  </div>
+                )}
+
+                <p className="text-xs text-neutral-300 leading-relaxed">{generatedNotes.summary}</p>
+
+                {generatedNotes.decisions.length > 0 && (
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400 mb-1">
+                      Decisions
+                    </div>
+                    <ul className="list-disc list-inside text-xs text-neutral-300 space-y-1">
+                      {generatedNotes.decisions.map((d, idx) => (
+                        <li key={idx}>{d.text}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {generatedNotes.actionItems.length > 0 && (
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400 mb-1">
+                      Action Items
+                    </div>
+                    <ul className="space-y-1 text-xs text-neutral-300">
+                      {generatedNotes.actionItems.map((item, idx) => (
+                        <li key={idx} className="flex items-start justify-between gap-2">
+                          <span>• {item.task}</span>
+                          <span className="text-[11px] text-neutral-400 shrink-0">
+                            {item.owner ?? 'Unassigned'}
+                            {item.due ? ` · ${item.due}` : ''}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {resolvedLines.length > 0 && (
+              <details className="text-left bg-neutral-950 border border-neutral-800 rounded-xl p-3">
+                <summary className="text-xs font-semibold text-neutral-300 cursor-pointer">
+                  View Transcript ({resolvedLines.length} lines)
+                </summary>
+                <div className="mt-2 max-h-48 overflow-y-auto space-y-1.5 text-xs text-neutral-400">
+                  {resolvedLines.map((line) => (
+                    <div key={line.id}>
+                      <span className="font-semibold text-neutral-200">{line.displayName}: </span>
+                      <span>{line.text}</span>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
+
             <div className="flex space-x-3">
               <button
                 onClick={() => {
+                  setGeneratedNotes(null);
                   store.reset();
                   setStep('setup');
                 }}

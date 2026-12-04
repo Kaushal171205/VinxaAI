@@ -1,61 +1,106 @@
 'use client';
 
 import React from 'react';
-import { Moment } from '@wrapup/shared';
+import { GapSegment, Moment, SpeakerRecord, resolveSpeaker } from '@wrapup/shared';
+import { ResolvedTranscriptLine } from '@/lib/store/useMeetingStore';
+import { getSpeakerPalette } from '@/src/ui';
 
 interface MomentsTimelineProps {
   moments: Moment[];
+  lines?: ResolvedTranscriptLine[];
+  gaps?: GapSegment[];
+  speakers?: Record<string, SpeakerRecord>;
+  totalDurationMs?: number;
   onSelectMoment: (atMs: number) => void;
+  onViewAllHighlights?: () => void;
 }
 
-function formatMomentTime(ms: number): string {
-  const totalSec = Math.floor(ms / 1000);
-  const m = Math.floor(totalSec / 60);
-  const s = totalSec % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
+export function MomentsTimeline({
+  moments,
+  lines = [],
+  gaps = [],
+  speakers = {},
+  onSelectMoment,
+  onViewAllHighlights
+}: MomentsTimelineProps) {
+  const finalLines = lines.filter((l) => l.isFinal);
+  const canonicalSpeakers = Object.values(speakers)
+    .filter((s) => s.aliasOf === null)
+    .sort((a, b) => a.firstSeenMs - b.firstSeenMs)
+    .map((s) => ({
+      id: s.id,
+      name: resolveSpeaker({ speakerId: s.id }, speakers).displayName,
+      palette: getSpeakerPalette(s.color, s.id)
+    }));
 
-export function MomentsTimeline({ moments, onSelectMoment }: MomentsTimelineProps) {
-  if (moments.length === 0) {
-    return (
-      <div className="border-t border-neutral-800 bg-neutral-950/90 px-6 py-2.5 text-xs text-neutral-500 flex items-center justify-between select-none">
-        <div className="flex items-center space-x-2">
-          <span className="text-amber-400/80">★ Highlights:</span>
-          <span>No moments bookmarked yet.</span>
-        </div>
-        <div className="text-[11px] text-neutral-600">
-          Tip: Press <kbd className="px-1 py-0.5 rounded bg-neutral-900 border border-neutral-800 text-neutral-400 font-mono">Alt+H</kbd> to bookmark important discussion points.
-        </div>
-      </div>
-    );
-  }
+  const maxMs = Math.max(
+    1,
+    finalLines[finalLines.length - 1]?.endMs ?? finalLines[finalLines.length - 1]?.startMs ?? 0,
+    moments[moments.length - 1]?.atMs ?? 0
+  );
 
   return (
-    <div className="border-t border-neutral-800 bg-neutral-950 px-6 py-2.5 flex items-center space-x-3 select-none overflow-x-auto shadow-inner">
-      <div className="shrink-0 flex items-center space-x-1.5 text-xs font-bold text-amber-400">
-        <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20">
-          <path d="M5 4a2 2 0 012-2h6a2 2 0 012 2v14l-5-2.5L5 18V4z" />
-        </svg>
-        <span>Moments ({moments.length}):</span>
+    <div className="border-t border-paper-line bg-paper px-5 py-3 space-y-2.5">
+      {/* Speaker-colored activity strip + gap blocks + amber highlight flags */}
+      <div className="relative flex items-center gap-1 h-4 overflow-hidden">
+        {finalLines.length === 0 ? (
+          <div className="h-2 w-full rounded-pill bg-paper-line" />
+        ) : (
+          finalLines.slice(-24).map((line) => {
+            const palette = getSpeakerPalette(line.colorIndex, line.canonicalSpeakerId);
+            const hasMomentNearby = moments.some((m) => Math.abs(m.atMs - line.startMs) < 3000);
+            const widthPct = Math.max(4, Math.min(18, Math.round(((line.endMs ?? line.startMs + 2000) - line.startMs) / maxMs * 100)));
+            return (
+              <React.Fragment key={line.id}>
+                <button
+                  type="button"
+                  onClick={() => onSelectMoment(line.startMs)}
+                  title={`${line.displayName}: ${line.text}`}
+                  style={{ backgroundColor: palette.dotVar, width: `${widthPct}%` }}
+                  className="h-2.5 rounded-pill min-w-[14px] hover:opacity-80 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                />
+                {hasMomentNearby && (
+                  <span aria-hidden="true" className="text-warn text-xs leading-none shrink-0">
+                    ⚑
+                  </span>
+                )}
+              </React.Fragment>
+            );
+          })
+        )}
+        {gaps.length > 0 && (
+          <span className="h-2.5 w-4 rounded-pill bg-paper-line shrink-0" title="Audio gap" />
+        )}
       </div>
 
-      <div className="flex items-center space-x-2 overflow-x-auto py-0.5">
-        {moments.map((m) => (
+      {/* Legend row + View all highlights */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-3 text-paper-muted">
+          {canonicalSpeakers.map((spk) => (
+            <span key={spk.id} className="inline-flex items-center gap-1.5">
+              <span
+                aria-hidden="true"
+                className="w-2.5 h-2.5 rounded-full"
+                style={{ backgroundColor: spk.palette.dotVar }}
+              />
+              <span className="font-medium text-paper-ink">{spk.name}</span>
+            </span>
+          ))}
+          <span className="inline-flex items-center gap-1 text-paper-ink font-medium">
+            <span className="text-warn" aria-hidden="true">★</span>
+            <span>Highlights</span>
+          </span>
+        </div>
+
+        {onViewAllHighlights && (
           <button
-            key={m.id}
-            onClick={() => onSelectMoment(m.atMs)}
             type="button"
-            title={`Jump to ${formatMomentTime(m.atMs)}: ${m.label}`}
-            className="group shrink-0 inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-amber-950/60 hover:bg-amber-900/80 border border-amber-600/40 text-amber-200 text-xs font-medium transition-all hover:scale-105 active:scale-95 shadow-sm"
+            onClick={onViewAllHighlights}
+            className="rounded-pill border border-paper-line bg-paper px-3 py-1 text-xs font-semibold text-paper-ink hover:bg-mint/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            <span className="font-mono text-[11px] text-amber-400 font-bold">
-              [{formatMomentTime(m.atMs)}]
-            </span>
-            <span className="truncate max-w-[140px] text-neutral-200 group-hover:text-white">
-              {m.label}
-            </span>
+            View all highlights →
           </button>
-        ))}
+        )}
       </div>
     </div>
   );

@@ -2,15 +2,12 @@
 
 import React from 'react';
 import { SpeakerId } from '@wrapup/shared';
+import { SpeakerPill } from '@/src/ui';
 
 export const SPEAKER_PALETTES = [
-  'bg-cyan-950/80 text-cyan-300 border-cyan-700/70 hover:bg-cyan-900/90',
-  'bg-emerald-950/80 text-emerald-300 border-emerald-700/70 hover:bg-emerald-900/90',
-  'bg-violet-950/80 text-violet-300 border-violet-700/70 hover:bg-violet-900/90',
-  'bg-amber-950/80 text-amber-300 border-amber-700/70 hover:bg-amber-900/90',
-  'bg-rose-950/80 text-rose-300 border-rose-700/70 hover:bg-rose-900/90',
-  'bg-sky-950/80 text-sky-300 border-sky-700/70 hover:bg-sky-900/90',
-  'bg-fuchsia-950/80 text-fuchsia-300 border-fuchsia-700/70 hover:bg-fuchsia-900/90'
+  'bg-mint text-accent-deep border-paper-line',
+  'bg-warn/20 text-paper-ink border-warn/40',
+  'bg-accent/20 text-accent-deep border-accent/40'
 ];
 
 export function getPaletteClass(colorIndex: string): string {
@@ -18,16 +15,11 @@ export function getPaletteClass(colorIndex: string): string {
   if (Number.isFinite(num) && num >= 0) {
     return SPEAKER_PALETTES[num % SPEAKER_PALETTES.length];
   }
-  let hash = 0;
-  for (let i = 0; i < colorIndex.length; i++) {
-    hash = (hash << 5) - hash + colorIndex.charCodeAt(i);
-    hash |= 0;
-  }
-  return SPEAKER_PALETTES[Math.abs(hash) % SPEAKER_PALETTES.length];
+  return SPEAKER_PALETTES[0];
 }
 
 function formatTimestamp(ms: number): string {
-  const totalSec = Math.floor(ms / 1000);
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
   const m = Math.floor(totalSec / 60);
   const s = totalSec % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
@@ -41,11 +33,17 @@ export interface TranscriptLineProps {
   canonicalSpeakerId: SpeakerId;
   displayName: string;
   colorIndex: string;
+  tentative?: boolean;
+  isMoment?: boolean;
   isTargetHighlight: boolean;
   onOpenPopover: (segmentId: string, speakerId: SpeakerId, displayName: string) => void;
   onRender?: (segmentId: string) => void;
 }
 
+/**
+ * Memoized single transcript row (`64px | 160px | 1fr`).
+ * Preserves per-line React.memo so speaker renames never re-render unrelated lines.
+ */
 export const TranscriptLine = React.memo(function TranscriptLine({
   id,
   startMs,
@@ -54,6 +52,8 @@ export const TranscriptLine = React.memo(function TranscriptLine({
   canonicalSpeakerId,
   displayName,
   colorIndex,
+  tentative = false,
+  isMoment = false,
   isTargetHighlight,
   onOpenPopover,
   onRender
@@ -61,48 +61,78 @@ export const TranscriptLine = React.memo(function TranscriptLine({
   onRender?.(id);
 
   const isInterim = !isFinal;
-  const colorClass = getPaletteClass(colorIndex);
+
+  // Highlight newest 2-3 words of an interim line with soft mint background
+  const renderText = () => {
+    if (!isInterim) return text;
+    const words = text.trim().split(/\s+/);
+    if (words.length <= 2) {
+      return (
+        <span className="bg-mint text-paper-ink px-1.5 py-0.5 rounded-md not-italic font-medium">
+          {text}
+        </span>
+      );
+    }
+    const head = words.slice(0, -2).join(' ');
+    const tail = words.slice(-2).join(' ');
+    return (
+      <>
+        <span>{head} </span>
+        <span className="bg-mint text-paper-ink px-1.5 py-0.5 rounded-md not-italic font-medium">
+          {tail}
+        </span>
+      </>
+    );
+  };
 
   return (
     <div
       data-tms={startMs}
       data-segment-id={id}
       data-speaker-id={canonicalSpeakerId}
-      className={`group flex items-start space-x-3.5 transition-colors p-2.5 rounded-lg ${
-        isTargetHighlight ? 'bg-amber-500/10 ring-1 ring-amber-500/40' : 'hover:bg-neutral-900/50'
+      className={`group grid grid-cols-[64px_160px_1fr] items-start gap-3 px-5 py-3 transition-colors ${
+        isTargetHighlight ? 'bg-warn/15 ring-1 ring-inset ring-warn/50' : 'hover:bg-mint/20'
       }`}
     >
-      {/* Timestamp mm:ss */}
-      <span className="font-mono text-xs md:text-sm font-semibold text-neutral-500 pt-0.5 select-none shrink-0 w-12 text-right tabular-nums">
-        [{formatTimestamp(startMs)}]
-      </span>
-
-      {/* Stable Per-Canonical-Speaker Color Chip */}
-      <button
-        type="button"
-        disabled={isInterim}
-        onClick={() => onOpenPopover(id, canonicalSpeakerId, displayName)}
-        title={isInterim ? 'Speaker finalizes when utterance completes' : 'Click to rename, merge, or reassign speaker'}
-        className={`shrink-0 inline-flex items-center space-x-1 text-xs md:text-sm font-bold px-2.5 py-0.5 rounded-md border shadow-sm transition-transform active:scale-95 ${colorClass} ${
-          isInterim ? 'opacity-50 cursor-default' : ''
-        }`}
-      >
-        <span className="truncate max-w-[140px]">{displayName}</span>
-        {!isInterim && (
-          <span className="text-[10px] opacity-0 group-hover:opacity-70 transition-opacity">▾</span>
+      {/* Gutter: timestamp mm:ss + optional moment star */}
+      <div className="flex items-center gap-1 pt-0.5 select-none">
+        <span className="font-mono text-[15px] text-paper-muted tabular-nums">
+          {formatTimestamp(startMs)}
+        </span>
+        {isMoment && (
+          <span aria-label="Highlighted moment" title="Highlighted moment" className="text-warn text-xs">
+            ★
+          </span>
         )}
-      </button>
+      </div>
 
-      {/* Transcript Text Line */}
+      {/* SpeakerPill */}
+      <div className="pt-0.5 min-w-0">
+        <SpeakerPill
+          name={displayName}
+          speakerId={canonicalSpeakerId}
+          colorIndex={colorIndex}
+          tentative={tentative}
+          onClick={
+            isInterim
+              ? undefined
+              : () => onOpenPopover(id, canonicalSpeakerId, displayName)
+          }
+          title={
+            isInterim
+              ? 'Speaker finalizes when utterance completes'
+              : 'Click to rename, merge, or reassign speaker'
+          }
+        />
+      </div>
+
+      {/* Transcript Text */}
       <p
-        className={`flex-1 text-base md:text-lg leading-relaxed select-text ${
-          isInterim ? 'text-neutral-400 italic' : 'text-neutral-100 font-normal'
+        className={`text-[17px] xl:text-[20px] leading-[1.5] select-text ${
+          isInterim ? 'text-paper-muted italic' : 'text-paper-ink font-normal'
         }`}
       >
-        {text}
-        {isInterim && (
-          <span className="inline-block w-1.5 h-4 ml-1 bg-neutral-500 animate-pulse align-middle" />
-        )}
+        {renderText()}
       </p>
     </div>
   );

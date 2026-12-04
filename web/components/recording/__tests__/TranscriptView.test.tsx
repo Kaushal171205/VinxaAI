@@ -185,6 +185,6 @@ describe('Gate M2: Client State, Memoized Rendering & Optimistic Rollback', () =
     );
     expect(html).toContain('Speaker 1');
     expect(html).toContain('Speaker 2');
-    expect(html).toContain('Partial words arriving...');
+    expect(html.replace(/<[^>]+>/g, '')).toContain('Partial words arriving...');
   });
 });

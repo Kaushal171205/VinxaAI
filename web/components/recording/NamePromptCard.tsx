@@ -3,13 +3,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { SpeakerId, SpeakerRecord, resolveSpeaker } from '@wrapup/shared';
 import { PendingNamePrompt, SpeakerSuggestion } from '@/lib/store/useMeetingStore';
-import { getPaletteClass } from './TranscriptLine';
+import { SpeakerPill } from '@/src/ui';
 
-interface NamePromptCardProps {
+export interface NamePromptCardProps {
   pendingPrompts: PendingNamePrompt[];
   speakers: Record<string, SpeakerRecord>;
   roster: string[];
   suggestions?: SpeakerSuggestion[];
+  variant?: 'full' | 'compact';
   onRename: (speakerId: SpeakerId, name: string) => void;
   onMerge: (from: SpeakerId, into: SpeakerId) => void;
   onSkip: (speakerId: SpeakerId) => void;
@@ -21,6 +22,7 @@ export function NamePromptCard({
   speakers,
   roster,
   suggestions = [],
+  variant = 'full',
   onRename,
   onMerge,
   onSkip,
@@ -34,7 +36,6 @@ export function NamePromptCard({
   const currentPrompt = pendingPrompts[0] ?? null;
   const currentSpeaker = currentPrompt ? speakers[currentPrompt.speakerId] : undefined;
 
-  // Canonical tab speakers
   const canonicalTabSpeakers = useMemo(
     () =>
       Object.values(speakers).filter(
@@ -43,7 +44,6 @@ export function NamePromptCard({
     [speakers]
   );
 
-  // Used names (case-insensitive) across canonical speakers
   const usedNames = useMemo(() => {
     const set = new Set<string>();
     for (const s of Object.values(speakers)) {
@@ -54,7 +54,6 @@ export function NamePromptCard({
     return set;
   }, [speakers]);
 
-  // Existing named canonical speakers for roster-full merge variant
   const existingNamedSpeakers = useMemo(() => {
     return Object.values(speakers)
       .filter(
@@ -75,14 +74,11 @@ export function NamePromptCard({
     [roster, usedNames]
   );
 
-  // Roster-full variant: canonical tab speakers exceed roster size (when roster > 0)
-  // OR a new speaker appears after every roster name has been used
   const isRosterFull =
     roster.length > 0 &&
     (canonicalTabSpeakers.length > roster.length || availableRosterNames.length === 0) &&
     existingNamedSpeakers.length > 0;
 
-  // Track if user is typing in another input/textarea outside this card
   useEffect(() => {
     const checkFocus = () => {
       const el = document.activeElement as HTMLElement | null;
@@ -101,7 +97,6 @@ export function NamePromptCard({
     };
   }, []);
 
-  // Reset local state & start 20s auto-collapse timer whenever current prompt changes
   useEffect(() => {
     setOtherInput('');
     setShowOtherInput(false);
@@ -116,7 +111,6 @@ export function NamePromptCard({
     return () => clearTimeout(timer);
   }, [currentPrompt?.speakerId, currentPrompt?.triggeringSegmentId]);
 
-  // Keyboard shortcuts: 1-9 pick chips, Esc skips (only when not typing in an input)
   useEffect(() => {
     if (!currentPrompt || isCollapsed || isUserTypingElsewhere) return;
 
@@ -164,228 +158,220 @@ export function NamePromptCard({
     existingNamedSpeakers,
     roster,
     usedNames,
-    onMerge,
     onRename,
+    onMerge,
     onSkip
   ]);
 
   const activeSuggestion = suggestions[0] ?? null;
 
-  if ((!currentPrompt && !activeSuggestion) || isUserTypingElsewhere) {
+  if (!currentPrompt && !activeSuggestion) {
     return null;
   }
 
-  // Dismissible inline suggestion banner when no prompt is open (or shown above prompt)
-  const suggestionBanner = activeSuggestion ? (
-    <div
-      role="status"
-      className="mx-6 mb-2 rounded-xl bg-amber-950/40 border border-amber-500/40 px-4 py-2.5 flex items-center justify-between gap-3 text-xs md:text-sm"
-    >
-      <div className="text-amber-100 min-w-0">
-        {activeSuggestion.kind === 'merge' && activeSuggestion.targetSpeakerId ? (
-          <span>
-            <span className="font-bold">
-              {resolveSpeaker({ speakerId: activeSuggestion.speakerId }, speakers).displayName}
-            </span>{' '}
-            may be{' '}
-            <span className="font-bold">
-              {resolveSpeaker({ speakerId: activeSuggestion.targetSpeakerId }, speakers).displayName}
-            </span>{' '}
-            again — {activeSuggestion.reason}
-          </span>
-        ) : (
-          <span>
-            <span className="font-bold">
-              {resolveSpeaker({ speakerId: activeSuggestion.speakerId }, speakers).displayName}
-            </span>{' '}
-            may be <span className="font-bold">{activeSuggestion.name}</span> ({activeSuggestion.reason})
-          </span>
-        )}
-      </div>
-      <div className="flex items-center space-x-2 shrink-0">
-        <button
-          type="button"
-          onClick={() => {
-            if (activeSuggestion.kind === 'merge' && activeSuggestion.targetSpeakerId) {
-              onMerge(activeSuggestion.speakerId, activeSuggestion.targetSpeakerId);
-            } else if (activeSuggestion.kind === 'name' && activeSuggestion.name) {
-              onRename(activeSuggestion.speakerId, activeSuggestion.name);
-            }
-            onDismissSuggestion?.(activeSuggestion.key);
-          }}
-          className="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/50 font-semibold"
-        >
-          {activeSuggestion.kind === 'merge' ? 'Merge' : 'Use name'}
-        </button>
-        <button
-          type="button"
-          onClick={() => onDismissSuggestion?.(activeSuggestion.key)}
-          className="px-2.5 py-1 rounded-lg text-neutral-400 hover:text-white"
-        >
-          {activeSuggestion.kind === 'merge' ? 'Not her' : 'Dismiss'}
-        </button>
-      </div>
-    </div>
-  ) : null;
-
-  if (!currentPrompt) {
-    return suggestionBanner;
-  }
-
-  // Collapsed pill ("N unnamed voices")
-  if (isCollapsed) {
+  if (currentPrompt && isCollapsed) {
+    const count = pendingPrompts.length;
     return (
-      <div className="px-6 pb-3 flex justify-end">
+      <div className="px-5 py-2 flex justify-end">
         <button
           type="button"
           onClick={() => setIsCollapsed(false)}
-          className="inline-flex items-center space-x-2 px-4 py-2 rounded-full bg-neutral-900 hover:bg-neutral-800 border border-amber-500/40 text-amber-300 text-sm font-semibold shadow-lg transition-colors"
+          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-pill bg-mint text-accent-deep border border-paper-line text-xs font-semibold hover:brightness-95"
         >
-          <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-          <span>
-            {pendingPrompts.length} unnamed {pendingPrompts.length === 1 ? 'voice' : 'voices'}
-          </span>
+          <span className="w-2 h-2 rounded-full bg-warn" aria-hidden="true" />
+          <span>{count} unnamed {count === 1 ? 'voice' : 'voices'}</span>
         </button>
       </div>
     );
   }
 
-  const colorClass = getPaletteClass(currentSpeaker?.color ?? '1');
-  const fallbackLabel = resolveSpeaker({ speakerId: currentPrompt.speakerId }, speakers).displayName;
-
   const handleOtherSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (otherInput.trim()) {
-      onRename(currentPrompt.speakerId, otherInput.trim());
-    }
+    if (!currentPrompt) return;
+    const trimmed = otherInput.trim();
+    if (!trimmed) return;
+    onRename(currentPrompt.speakerId, trimmed);
+    setOtherInput('');
+    setShowOtherInput(false);
   };
 
+  const titleText = currentPrompt?.afterGap
+    ? 'Voice after dropout — same person?'
+    : isRosterFull
+      ? 'Is this someone you already named?'
+      : 'New voice detected';
+
   return (
-    <>
-      {suggestionBanner}
-      <div
-        data-name-prompt-card="true"
-      role="region"
-      aria-label="Identify speaker"
-      className="mx-6 mb-3 rounded-2xl bg-neutral-900/95 border border-neutral-700/90 p-4 md:p-5 shadow-2xl space-y-3"
-    >
-      {/* Screen reader polite announcement */}
-      <div className="sr-only" aria-live="polite" aria-atomic="true">
-        {isRosterFull
-          ? `New voice detected: ${currentPrompt.quote}. Is this someone you already named?`
-          : `New voice detected: ${currentPrompt.quote}`}
-      </div>
-
-      <div className="flex items-start justify-between gap-4">
-        <div className="space-y-1.5 min-w-0">
-          <div className="flex items-center space-x-2.5">
-            <span className={`text-xs font-bold px-2.5 py-0.5 rounded-md border ${colorClass}`}>
-              {fallbackLabel}
-            </span>
-            <span className="text-sm font-bold text-white">
-              {currentPrompt.afterGap
-                ? 'A new voice appeared after an audio dropout. Same person as before?'
-                : isRosterFull
-                  ? 'Is this someone you already named?'
-                  : 'New voice detected'}
-            </span>
-          </div>
-          <p className="text-sm md:text-base text-neutral-300 italic truncate">
-            &ldquo;{currentPrompt.quote}&rdquo;
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => onSkip(currentPrompt.speakerId)}
-          className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold text-neutral-400 hover:text-white hover:bg-neutral-800 transition-colors"
-          title="Skip (Esc)"
+    <div data-name-prompt-card="true" className={variant === 'compact' ? 'space-y-2' : 'px-5 pb-3 space-y-2'}>
+      {activeSuggestion && (
+        <div
+          role="region"
+          aria-label="Speaker suggestion"
+          className="rounded-input bg-mint/70 border border-paper-line px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-paper-ink"
         >
-          Skip <span className="text-neutral-500 ml-1">Esc</span>
-        </button>
-      </div>
-
-      {/* Chips Row */}
-      <div className="flex flex-wrap items-center gap-2">
-        {isRosterFull ? (
-          <>
-            {existingNamedSpeakers.map((spk, idx) => (
-              <button
-                key={spk.id}
-                type="button"
-                onClick={() => onMerge(currentPrompt.speakerId, spk.id)}
-                className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl bg-cyan-950/70 hover:bg-cyan-900 text-cyan-200 border border-cyan-700/70 text-sm font-semibold transition-colors"
-              >
-                {idx < 9 && <span className="text-[11px] font-mono text-cyan-400">{idx + 1}</span>}
-                <span>{spk.name}</span>
-              </button>
-            ))}
-            {!showOtherInput && (
+          <div className="min-w-0">
+            <span className="font-bold text-accent-deep">
+              {activeSuggestion.kind === 'merge' ? 'Possible split voice: ' : 'Suggested name: '}
+            </span>
+            <span className="text-paper-muted">{activeSuggestion.reason}</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {activeSuggestion.kind === 'merge' && activeSuggestion.targetSpeakerId && (
               <button
                 type="button"
-                onClick={() => setShowOtherInput(true)}
-                className="px-3.5 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-600 text-sm font-semibold"
+                onClick={() => {
+                  onMerge(activeSuggestion.speakerId, activeSuggestion.targetSpeakerId!);
+                  onDismissSuggestion?.(activeSuggestion.key);
+                }}
+                className="px-3 py-1 rounded-pill bg-accent text-accent-ink font-bold"
               >
-                Someone new...
+                Merge
               </button>
             )}
-          </>
-        ) : (
-          <>
-            {roster.map((name, idx) => {
-              const isUsed = usedNames.has(name.trim().toLowerCase());
-              return (
-                <button
-                  key={name}
-                  type="button"
-                  disabled={isUsed}
-                  onClick={() => onRename(currentPrompt.speakerId, name)}
-                  className={`inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl text-sm font-semibold border transition-colors ${
-                    isUsed
-                      ? 'bg-neutral-950 text-neutral-600 border-neutral-800 cursor-not-allowed line-through'
-                      : 'bg-cyan-950/70 hover:bg-cyan-900 text-cyan-200 border-cyan-700/70'
-                  }`}
-                >
-                  {idx < 9 && !isUsed && (
-                    <span className="text-[11px] font-mono text-cyan-400">{idx + 1}</span>
-                  )}
-                  <span>{name}</span>
-                </button>
-              );
-            })}
-            {!showOtherInput && (
+            {activeSuggestion.kind === 'name' && activeSuggestion.name && (
               <button
                 type="button"
-                onClick={() => setShowOtherInput(true)}
-                className="px-3.5 py-1.5 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-600 text-sm font-semibold"
+                onClick={() => {
+                  onRename(activeSuggestion.speakerId, activeSuggestion.name!);
+                  onDismissSuggestion?.(activeSuggestion.key);
+                }}
+                className="px-3 py-1 rounded-pill bg-accent text-accent-ink font-bold"
               >
-                Other...
+                Use {activeSuggestion.name}
               </button>
             )}
-          </>
-        )}
-
-        {(showOtherInput || roster.length === 0) && (
-          <form onSubmit={handleOtherSubmit} className="inline-flex items-center space-x-2">
-            <input
-              type="text"
-              value={otherInput}
-              onChange={(e) => setOtherInput(e.target.value)}
-              maxLength={40}
-              placeholder="Type name + Enter..."
-              className="px-3 py-1.5 rounded-xl bg-neutral-950 border border-neutral-700 text-white placeholder-neutral-500 text-sm focus:outline-none focus:border-cyan-500"
-            />
             <button
-              type="submit"
-              disabled={!otherInput.trim()}
-              className="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-semibold disabled:opacity-40"
+              type="button"
+              aria-label="Dismiss suggestion"
+              onClick={() => onDismissSuggestion?.(activeSuggestion.key)}
+              className="px-2 py-1 text-paper-muted hover:text-paper-ink"
             >
-              Save
+              ×
             </button>
-          </form>
-        )}
-      </div>
+          </div>
+        </div>
+      )}
+
+      {currentPrompt && (
+        <div
+          role="region"
+          aria-label="Name speaker prompt"
+          className="rounded-card bg-mint/50 border border-paper-line px-4 py-3.5 space-y-2.5"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div
+                aria-hidden="true"
+                className="w-8 h-8 rounded-full bg-mint border border-accent/40 flex items-center justify-center text-accent-deep shrink-0 text-sm"
+              >
+                ✦
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-bold text-paper-ink">{titleText}</span>
+                  {pendingPrompts.length > 1 && (
+                    <span className="text-[11px] font-semibold text-paper-muted">
+                      (1 of {pendingPrompts.length})
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-paper-muted italic truncate max-w-xl">
+                  &ldquo;{currentPrompt.quote}&rdquo;
+                </p>
+              </div>
+            </div>
+
+            {currentSpeaker && (
+              <span className="text-[11px] font-mono text-paper-muted shrink-0">
+                {currentSpeaker.id}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pl-11">
+            {isRosterFull
+              ? existingNamedSpeakers.slice(0, 9).map((spk, idx) => (
+                  <SpeakerPill
+                    key={spk.id}
+                    name={variant === 'full' ? `${idx + 1}. ${spk.name}` : spk.name}
+                    speakerId={spk.id}
+                    colorIndex={spk.color}
+                    onClick={() => onMerge(currentPrompt.speakerId, spk.id)}
+                  />
+                ))
+              : roster.slice(0, 9).map((name, idx) => {
+                  const isUsed = usedNames.has(name.trim().toLowerCase());
+                  if (isUsed) {
+                    return (
+                      <span
+                        key={name}
+                        className="inline-flex items-center rounded-pill px-2.5 py-1 text-xs font-medium bg-paper text-paper-muted/50 border border-paper-line line-through cursor-not-allowed"
+                      >
+                        {name}
+                      </span>
+                    );
+                  }
+                  return (
+                    <SpeakerPill
+                      key={name}
+                      name={name}
+                      colorIndex={String((idx + 1) % 8)}
+                      onClick={() => onRename(currentPrompt.speakerId, name)}
+                    />
+                  );
+                })}
+
+            {variant === 'full' && (
+              <>
+                {!showOtherInput ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowOtherInput(true)}
+                    className="rounded-pill border border-dashed border-paper-muted/50 bg-paper px-3 py-1 text-xs font-semibold text-paper-ink hover:border-accent-deep"
+                  >
+                    {isRosterFull ? 'Someone new...' : 'Other...'}
+                  </button>
+                ) : (
+                  <form onSubmit={handleOtherSubmit} className="inline-flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      aria-label="Custom speaker name"
+                      value={otherInput}
+                      onChange={(e) => setOtherInput(e.target.value)}
+                      placeholder="Enter name..."
+                      autoFocus
+                      maxLength={40}
+                      className="rounded-pill border border-paper-line bg-paper px-3 py-1 text-xs text-paper-ink focus:outline-none focus:ring-2 focus:ring-accent"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-pill bg-accent text-accent-ink px-3 py-1 text-xs font-bold"
+                    >
+                      Save
+                    </button>
+                  </form>
+                )}
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onSkip(currentPrompt.speakerId)}
+              className="rounded-pill border border-paper-line bg-paper px-3 py-1 text-xs font-semibold text-paper-ink hover:bg-mint/40"
+            >
+              Skip
+            </button>
+            <button
+              type="button"
+              aria-label="Close naming prompt"
+              onClick={() => setIsCollapsed(true)}
+              className="w-7 h-7 rounded-full border border-paper-line bg-paper text-paper-muted hover:text-paper-ink flex items-center justify-center text-xs"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
     </div>
-    </>
   );
 }
