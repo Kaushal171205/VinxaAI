@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { captureMic } from '@/lib/audio/captureMic';
 import { captureTab } from '@/lib/audio/captureTab';
-import { LevelMeter } from '@/components/LevelMeter';
+import { Button, Eyebrow, Meter, Paper } from '@/src/ui';
 
 interface PreflightModalProps {
   isOpen: boolean;
@@ -33,17 +33,16 @@ export function PreflightModal({ isOpen, onProceed, onClose }: PreflightModalPro
     let animId: number | null = null;
 
     try {
-      // 1. Capture Mic
       micStream = await captureMic();
       setTestMicLive(true);
 
-      // 2. Capture Tab
       const { stream } = await captureTab();
       tabStream = stream;
       setTestTabLive(true);
 
-      // Create AudioContext to compute test levels
-      const AudioCtxClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtxClass =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       audioCtx = new AudioCtxClass();
       if (audioCtx.state === 'suspended') {
         await audioCtx.resume();
@@ -59,7 +58,6 @@ export function PreflightModal({ isOpen, onProceed, onClose }: PreflightModalPro
       tabAnalyser.fftSize = 256;
       tabSource.connect(tabAnalyser);
 
-      // Force Web Audio pull graph with zero-gain destination node
       const silentGain = audioCtx.createGain();
       silentGain.gain.value = 0;
       micAnalyser.connect(silentGain);
@@ -72,16 +70,12 @@ export function PreflightModal({ isOpen, onProceed, onClose }: PreflightModalPro
       const pollLevels = () => {
         micAnalyser.getFloatTimeDomainData(micData);
         let micSum = 0;
-        for (let i = 0; i < micData.length; i++) {
-          micSum += micData[i] * micData[i];
-        }
+        for (let i = 0; i < micData.length; i++) micSum += micData[i] * micData[i];
         setTestMicLevel(Math.sqrt(micSum / micData.length));
 
         tabAnalyser.getFloatTimeDomainData(tabData);
         let tabSum = 0;
-        for (let i = 0; i < tabData.length; i++) {
-          tabSum += tabData[i] * tabData[i];
-        }
+        for (let i = 0; i < tabData.length; i++) tabSum += tabData[i] * tabData[i];
         setTestTabLevel(Math.sqrt(tabSum / tabData.length));
 
         animId = requestAnimationFrame(pollLevels);
@@ -89,19 +83,19 @@ export function PreflightModal({ isOpen, onProceed, onClose }: PreflightModalPro
 
       pollLevels();
 
-      // Clean up test resources automatically after 10 seconds or on user stop
       setTimeout(() => {
         if (animId) cancelAnimationFrame(animId);
         micStream?.getTracks().forEach((t) => t.stop());
         tabStream?.getTracks().forEach((t) => t.stop());
         audioCtx?.close().catch(() => {});
-      }, 10000);
+      }, 10_000);
     } catch (err) {
       setTestError(err instanceof Error ? err.message : String(err));
       micStream?.getTracks().forEach((t) => t.stop());
       tabStream?.getTracks().forEach((t) => t.stop());
-      if (animId) cancelAnimationFrame(animId);
       audioCtx?.close().catch(() => {});
+    } finally {
+      setTestingSetup(false);
     }
   };
 
@@ -109,119 +103,96 @@ export function PreflightModal({ isOpen, onProceed, onClose }: PreflightModalPro
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 select-none"
+      aria-labelledby="preflight-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
     >
-      <div className="bg-neutral-900 border border-neutral-700/80 rounded-2xl max-w-xl w-full p-6 md:p-8 shadow-2xl space-y-6 text-neutral-100">
-        <div className="flex items-center justify-between border-b border-neutral-800 pb-4">
+      <Paper className="w-full max-w-lg p-6 space-y-5">
+        <div className="flex items-start justify-between gap-4 border-b border-paper-line pb-3">
           <div>
-            <h2 className="text-xl md:text-2xl font-bold text-white tracking-tight">
-              Ready to Record Your Meeting
+            <Eyebrow className="!text-accent-deep">Pre-flight Check</Eyebrow>
+            <h2 id="preflight-title" className="text-xl font-extrabold text-paper-ink mt-1">
+              Ready to capture your meeting
             </h2>
-            <p className="text-xs md:text-sm text-neutral-400 mt-1">
-              Follow these 3 quick steps to capture clean, dual-channel meeting audio.
-            </p>
           </div>
           <button
+            type="button"
+            aria-label="Close preflight modal"
             onClick={onClose}
-            className="text-neutral-400 hover:text-white text-lg font-bold p-1"
-            aria-label="Close modal"
+            className="text-paper-muted hover:text-paper-ink font-bold text-lg"
           >
-            ✕
+            ×
           </button>
         </div>
 
-        {/* 3-Step Visual Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-          <div className="bg-neutral-950/80 border border-neutral-800 p-4 rounded-xl space-y-2">
-            <div className="w-7 h-7 rounded-full bg-cyan-500/20 text-cyan-400 font-bold text-xs flex items-center justify-center">
+        {/* 3 visual steps */}
+        <ol className="space-y-2.5 text-sm">
+          <li className="flex items-center gap-3 rounded-input bg-mint/40 border border-paper-line px-3.5 py-2.5">
+            <span className="w-6 h-6 rounded-full bg-accent text-accent-ink font-bold text-xs flex items-center justify-center shrink-0">
               1
-            </div>
-            <h3 className="text-sm font-bold text-neutral-200">Join your meeting</h3>
-            <p className="text-xs text-neutral-400 leading-relaxed">
-              Open Google Meet, Zoom, or Teams in another browser tab.
-            </p>
-          </div>
-
-          <div className="bg-neutral-950/80 border border-neutral-800 p-4 rounded-xl space-y-2">
-            <div className="w-7 h-7 rounded-full bg-cyan-500/20 text-cyan-400 font-bold text-xs flex items-center justify-center">
+            </span>
+            <span>Allow microphone access for your voice.</span>
+          </li>
+          <li className="flex items-center gap-3 rounded-input bg-mint/40 border border-paper-line px-3.5 py-2.5">
+            <span className="w-6 h-6 rounded-full bg-accent text-accent-ink font-bold text-xs flex items-center justify-center shrink-0">
               2
-            </div>
-            <h3 className="text-sm font-bold text-neutral-200">Click Start</h3>
-            <p className="text-xs text-neutral-400 leading-relaxed">
-              Hit Start Recording to launch mic capture and the Chrome share dialog.
-            </p>
-          </div>
-
-          <div className="bg-neutral-950/80 border border-amber-500/40 p-4 rounded-xl space-y-2 bg-amber-950/20">
-            <div className="w-7 h-7 rounded-full bg-amber-500/20 text-amber-400 font-bold text-xs flex items-center justify-center">
+            </span>
+            <span>Select your Google Meet or Teams browser tab.</span>
+          </li>
+          <li className="flex items-center gap-3 rounded-input bg-mint/40 border border-paper-line px-3.5 py-2.5">
+            <span className="w-6 h-6 rounded-full bg-accent text-accent-ink font-bold text-xs flex items-center justify-center shrink-0">
               3
-            </div>
-            <h3 className="text-sm font-bold text-amber-300">Share meeting / system audio</h3>
-            <p className="text-xs text-amber-200/90 leading-relaxed">
-              For Google Meet or multi-tab calls, pick <span className="font-bold">Entire Screen</span> and tick <span className="font-bold underline">&quot;Share system audio&quot;</span> (or pick a single Chrome Tab + <span className="font-bold underline">&quot;Share tab audio&quot;</span>).
-            </p>
-          </div>
-        </div>
+            </span>
+            <span>
+              Tick <strong>&ldquo;Share tab audio&rdquo;</strong> at the bottom of the picker.
+            </span>
+          </li>
+        </ol>
 
-        {/* Diagnostic "Test my setup" Section */}
-        <div className="bg-neutral-950 border border-neutral-800 p-4 rounded-xl space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="text-xs font-semibold text-neutral-300">
-              Want to verify before your call starts?
-            </div>
-            <button
-              onClick={runSetupTest}
-              type="button"
-              disabled={testingSetup}
-              className="px-3 py-1 text-xs font-semibold rounded-md bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 transition-colors"
+        {/* Two status rows */}
+        <div className="rounded-input bg-stage text-ink p-4 space-y-3">
+          <div className="flex items-center justify-between text-xs">
+            <span>Microphone status</span>
+            <span className={testMicLive ? 'text-accent font-bold' : 'text-muted'}>
+              {testMicLive ? 'Mic live' : 'Not tested yet'}
+            </span>
+          </div>
+          {testMicLive && <Meter label="Mic level" level={testMicLevel} statusLabel="Live" />}
+
+          <div className="flex items-center justify-between text-xs pt-1 border-t border-line">
+            <span>Meeting tab audio</span>
+            <span className={testTabLive ? 'text-accent font-bold' : 'text-muted'}>
+              {testTabLive ? 'Tab audio detected' : 'Not tested yet'}
+            </span>
+          </div>
+          {testTabLive && (
+            <Meter label="Tab level" level={testTabLevel} statusLabel="Live" barColor="warn" />
+          )}
+
+          {testError && (
+            <div
+              role="alert"
+              className="rounded-input bg-danger/20 border border-danger/50 px-3 py-2 text-xs text-white"
             >
-              {testingSetup ? 'Testing audio...' : 'Test my setup'}
-            </button>
-          </div>
-
-          {testingSetup && (
-            <div className="space-y-3 pt-2 border-t border-neutral-800/80 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <span className="text-neutral-400 flex items-center space-x-1.5">
-                    <span className={testMicLive ? 'text-emerald-400' : 'text-neutral-500'}>
-                      {testMicLive ? '✓' : '○'}
-                    </span>
-                    <span>Microphone Live</span>
-                  </span>
-                  <LevelMeter channel="mic" level={testMicLevel} label="Mic Test" isActive={testMicLive} compact={true} />
-                </div>
-                <div className="space-y-1">
-                  <span className="text-neutral-400 flex items-center space-x-1.5">
-                    <span className={testTabLive ? 'text-emerald-400' : 'text-neutral-500'}>
-                      {testTabLive ? '✓' : '○'}
-                    </span>
-                    <span>Tab Audio Live</span>
-                  </span>
-                  <LevelMeter channel="tab" level={testTabLevel} label="Tab Test" isActive={testTabLive} compact={true} />
-                </div>
-              </div>
-              {testError && <p className="text-rose-400 font-medium">{testError}</p>}
+              <strong>No tab audio detected:</strong> {testError}. Re-open the picker and make sure
+              &ldquo;Share tab audio&rdquo; is checked.
             </div>
           )}
         </div>
 
-        {/* Action Buttons */}
-        <div className="flex items-center justify-end space-x-3 pt-2">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 text-sm text-neutral-400 hover:text-neutral-200"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={onProceed}
-            className="px-6 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-bold shadow-lg shadow-cyan-950/50 transition-all hover:scale-[1.02] active:scale-[0.98]"
-          >
-            Got it, Start Recording
-          </button>
+        <div className="flex items-center justify-between gap-3 pt-1">
+          <Button variant="mint" size="md" onClick={runSetupTest} disabled={testingSetup}>
+            {testingSetup ? 'Testing...' : 'Test my setup'}
+          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="md" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button variant="dark" size="md" onClick={onProceed}>
+              Start recording
+            </Button>
+          </div>
         </div>
-      </div>
+      </Paper>
     </div>
   );
 }

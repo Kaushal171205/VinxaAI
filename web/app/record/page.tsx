@@ -16,6 +16,7 @@ import { MiniWindow, MiniWindowHandle } from '@/components/recording/MiniWindow'
 import { Card, Eyebrow, Meter, getSpeakerPalette } from '@/src/ui';
 import { resolveSpeaker } from '@wrapup/shared';
 import { PreflightModal } from '@/components/recording/PreflightModal';
+import { SetupCard } from '@/components/recording/SetupCard';
 import { SilentTabWarning } from '@/components/recording/SilentTabWarning';
 import { Toast } from '@/components/recording/Toast';
 import { NamePromptCard } from '@/components/recording/NamePromptCard';
@@ -36,11 +37,32 @@ export default function RecordPage() {
   const resolvedLines = useResolvedSegments();
 
   const [step, setStep] = useState<'setup' | 'recording' | 'stopped'>('setup');
-  const [titleInput, setTitleInput] = useState<string>('Engineering Architecture Sync');
-  const [userNameInput, setUserNameInput] = useState<string>('Alex (Lead)');
-  const [languageInput, setLanguageInput] = useState<string>('en');
-  const [rosterInput, setRosterInput] = useState<string>('');
+  const [titleInput, setTitleInput] = useState<string>('Pricing sync');
+  const [userNameInput, setUserNameInput] = useState<string>('Ravi');
+  const [languageInput, setLanguageInput] = useState<string>('multi');
   const [rosterList, setRosterList] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const raw = sessionStorage.getItem('wrapup_setup_prefill');
+      if (raw) {
+        sessionStorage.removeItem('wrapup_setup_prefill');
+        const parsed = JSON.parse(raw) as {
+          title?: string;
+          userName?: string;
+          language?: string;
+          roster?: string[];
+        };
+        if (parsed.title) setTitleInput(parsed.title);
+        if (parsed.userName) setUserNameInput(parsed.userName);
+        if (parsed.language) setLanguageInput(parsed.language);
+        if (Array.isArray(parsed.roster)) setRosterList(parsed.roster);
+      }
+    } catch {
+      // Ignore invalid prefill
+    }
+  }, []);
 
   const [isPreflightOpen, setIsPreflightOpen] = useState(false);
   const [isMiniWindowOpen, setIsMiniWindowOpen] = useState(false);
@@ -610,145 +632,21 @@ export default function RecordPage() {
 
       {/* STEP 1: Meeting Setup Screen */}
       {step === 'setup' && (
-        <main className="flex-1 flex flex-col items-center justify-center p-6">
-          <div className="w-full max-w-lg bg-neutral-900 border border-neutral-800 rounded-2xl p-8 shadow-2xl space-y-6">
-            <div className="space-y-2 text-center">
-              <div className="inline-flex items-center space-x-2 text-xs font-semibold px-2.5 py-1 rounded-full bg-cyan-950 border border-cyan-800 text-cyan-400">
-                <span>Phase 3: Live Projector-Ready UI</span>
-              </div>
-              <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-white">
-                Live Meeting Studio
-              </h1>
-              <p className="text-xs md:text-sm text-neutral-400">
-                Zero extensions. Captures your mic + browser tab audio as independent channels.
-              </p>
-            </div>
-
-            {errorMessage && (
-              <div className="p-3.5 rounded-xl bg-rose-950/60 border border-rose-800/80 text-rose-200 text-xs">
-                {errorMessage}
-              </div>
-            )}
-
-            <div className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-                  Meeting Title
-                </label>
-                <input
-                  type="text"
-                  value={titleInput}
-                  onChange={(e) => setTitleInput(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-white text-sm focus:outline-none focus:border-cyan-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-                    Your Name (Mic)
-                  </label>
-                  <input
-                    type="text"
-                    value={userNameInput}
-                    onChange={(e) => setUserNameInput(e.target.value)}
-                    className="w-full px-4 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-white text-sm focus:outline-none focus:border-cyan-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-                    Language
-                  </label>
-                  <select
-                    value={languageInput}
-                    onChange={(e) => setLanguageInput(e.target.value)}
-                    className="w-full px-4 py-2.5 rounded-xl bg-neutral-950 border border-neutral-800 text-white text-sm focus:outline-none focus:border-cyan-500"
-                  >
-                    <option value="en">English (US)</option>
-                    <option value="es">Spanish</option>
-                    <option value="fr">French</option>
-                    <option value="de">German</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Optional Roster Chips ("Who's in this meeting?") */}
-              <div>
-                <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-                  Who&apos;s in this meeting? <span className="text-neutral-500 font-normal">(optional, enables one-tap naming)</span>
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={rosterInput}
-                    onChange={(e) => setRosterInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        const trimmed = rosterInput.trim();
-                        if (trimmed && !rosterList.includes(trimmed)) {
-                          setRosterList([...rosterList, trimmed]);
-                          setRosterInput('');
-                        }
-                      }
-                    }}
-                    placeholder="Add participant name + Enter..."
-                    className="flex-1 px-4 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-white text-sm focus:outline-none focus:border-cyan-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const trimmed = rosterInput.trim();
-                      if (trimmed && !rosterList.includes(trimmed)) {
-                        setRosterList([...rosterList, trimmed]);
-                        setRosterInput('');
-                      }
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-semibold"
-                  >
-                    Add
-                  </button>
-                </div>
-                {rosterList.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 mt-2">
-                    {rosterList.map((name) => (
-                      <span
-                        key={name}
-                        className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-cyan-950/70 border border-cyan-800 text-cyan-200 text-xs font-semibold"
-                      >
-                        <span>{name}</span>
-                        <button
-                          type="button"
-                          onClick={() => setRosterList(rosterList.filter((r) => r !== name))}
-                          className="text-cyan-400 hover:text-white"
-                          aria-label={`Remove ${name}`}
-                        >
-                          ×
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="pt-2 space-y-3">
-              <button
-                type="button"
-                onClick={() => setIsPreflightOpen(true)}
-                className="w-full py-3.5 px-4 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-sm shadow-lg shadow-cyan-950/60 transition-all hover:scale-[1.01] active:scale-[0.99]"
-              >
-                Start Recording &amp; Streaming
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsPreflightOpen(true)}
-                className="w-full py-2.5 px-4 text-xs font-semibold text-neutral-400 hover:text-white transition-colors"
-              >
-                Review 3-Step Setup &amp; Test Audio
-              </button>
-            </div>
+        <main className="flex-1 bg-stage flex flex-col items-center justify-center p-6">
+          <div className="w-full max-w-lg">
+            <SetupCard
+              title={titleInput}
+              userName={userNameInput}
+              language={languageInput}
+              roster={rosterList}
+              onChangeTitle={setTitleInput}
+              onChangeUserName={setUserNameInput}
+              onChangeLanguage={setLanguageInput}
+              onChangeRoster={setRosterList}
+              onStartRecording={handleStartRecording}
+              onOpenPreflight={() => setIsPreflightOpen(true)}
+              errorMessage={errorMessage}
+            />
           </div>
         </main>
       )}
