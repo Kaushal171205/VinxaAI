@@ -4,7 +4,7 @@ services:
     runtime: docker
     dockerfilePath: ./gateway/Dockerfile
     dockerContext: .
-    plan: starter
+    plan: free
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
@@ -24,9 +24,9 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: CORS_ORIGIN
-        sync: false
+        value: https://vinxa-ai.vercel.app
       - key: APP_URL
-        sync: false
+        value: https://vinxa-ai.vercel.app
       - key: BOT_SERVICE_URL
         sync: false
       - key: BOT_SERVICE_SECRET
@@ -39,12 +39,8 @@ services:
     runtime: docker
     dockerfilePath: ./bot-service/Dockerfile
     dockerContext: .
-    plan: starter
+    plan: free
     healthCheckPath: /health
-    disk:
-      name: bot-profiles
-      mountPath: /data/bot-profiles
-      sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
@@ -53,7 +49,7 @@ services:
       - key: BOT_HEADLESS
         value: "true"
       - key: BOT_PROFILES_DIR
-        value: /data/bot-profiles
+        value: /tmp/bot-profiles
       - key: BOT_MAX_CONCURRENT
         value: 3
       - key: GATEWAY_INTERNAL_URL
