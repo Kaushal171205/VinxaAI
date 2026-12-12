@@ -6,8 +6,10 @@ import { ProjectMeetingsTab } from '../ProjectMeetingsTab';
 import { MoveMeetingsDialog } from '../MoveMeetingsDialog';
 import { ProjectSettingsTab } from '../ProjectSettingsTab';
 import { ProjectAskTab } from '../ProjectAskTab';
+import { SendBotModal } from '../SendBotModal';
+import { BotSessionBanner, getBotStatusDisplay } from '../BotSessionBanner';
 import { NotesAppBar } from '@/components/notes/NotesHeaderAndNav';
-import { ProjectMeetingItem, ProjectSummary } from '@/lib/projects/api';
+import { BotSessionView, ProjectMeetingItem, ProjectSummary } from '@/lib/projects/api';
 
 const SAMPLE_PROJECT: ProjectSummary = {
   id: '11111111-1111-1111-1111-111111111111',
@@ -171,5 +173,98 @@ describe('P2 Projects UI components', () => {
     expect(html).toContain('Project Alpha');
     expect(html).toContain('Open action items for Priya');
     expect(html).not.toContain('Searching all meetings');
+  });
+
+  it('ProjectMeetingsTab hides Shift, Remove, and Delete controls for read-only joined members', () => {
+    const html = renderToStaticMarkup(
+      <ProjectMeetingsTab
+        projectId={SAMPLE_PROJECT.id}
+        isOwner={false}
+        meetings={[SAMPLE_MEETING]}
+        total={1}
+        loading={false}
+        sort="recent"
+        searchQuery=""
+        projects={[SAMPLE_PROJECT]}
+        onSortChange={() => {}}
+        onSearchChange={() => {}}
+        onMoveMeetings={async () => {}}
+        onDeleteMeeting={async () => {}}
+        onCopyShareLink={() => {}}
+      />
+    );
+    expect(html).toContain('Open notes');
+    expect(html).not.toContain('Shift to…');
+    expect(html).not.toContain('Remove from project');
+  });
+
+  it('SendBotModal and BotSessionBanner enforce honest audioConfirmed status and show Vinxa Bot badge', () => {
+    const modalHtml = renderToStaticMarkup(
+      <SendBotModal
+        open={true}
+        projects={[SAMPLE_PROJECT]}
+        defaultProjectId={SAMPLE_PROJECT.id}
+        onClose={() => {}}
+        onStarted={() => {}}
+      />
+    );
+    expect(modalHtml).toContain('Send Vinxa Bot to Meet');
+    expect(modalHtml).toContain('Vinxa AI Notetaker');
+    expect(modalHtml).toContain('Project Alpha');
+
+    const baseBot: BotSessionView = {
+      id: 'b1',
+      meetingId: SAMPLE_MEETING.id,
+      meetUrl: 'https://meet.google.com/abc-defg-hij',
+      botName: 'Vinxa AI Notetaker',
+      status: 'joined',
+      audioConfirmed: false,
+      errorCode: null,
+      errorMessage: null,
+      participantsMeta: [{ name: 'Priya' }],
+      joinedAt: '2026-12-04T10:00:00.000Z',
+      endedAt: null,
+      createdAt: '2026-12-04T09:59:00.000Z'
+    };
+
+    expect(getBotStatusDisplay(baseBot).label).toBe('Joined (Connecting audio…)');
+    expect(getBotStatusDisplay({ ...baseBot, audioConfirmed: true }).label).toBe('Joined (Recording)');
+    expect(getBotStatusDisplay({ ...baseBot, status: 'waiting_admission' }).label).toBe('Waiting for Admission');
+    expect(getBotStatusDisplay({ ...baseBot, status: 'reconnecting' }).label).toBe('Reconnecting…');
+
+    const bannerHtml = renderToStaticMarkup(
+      <BotSessionBanner
+        bots={[
+          { ...baseBot, audioConfirmed: true },
+          { ...baseBot, id: 'b2', status: 'ended' },
+          { ...baseBot, id: 'b3', status: 'failed', errorMessage: 'Admission timed out' }
+        ]}
+        onBotUpdated={() => {}}
+        onRetry={() => {}}
+      />
+    );
+    expect(bannerHtml).toContain('Joined (Recording)');
+    expect(bannerHtml).toContain('Stop &amp; Leave');
+    expect(bannerHtml).toContain('Open structured report →');
+    expect(bannerHtml).toContain('Admission timed out');
+    expect(bannerHtml).toContain('Retry');
+
+    const botMeetingHtml = renderToStaticMarkup(
+      <ProjectMeetingsTab
+        projectId={SAMPLE_PROJECT.id}
+        meetings={[{ ...SAMPLE_MEETING, source: 'bot' }]}
+        total={1}
+        loading={false}
+        sort="recent"
+        searchQuery=""
+        projects={[SAMPLE_PROJECT]}
+        onSortChange={() => {}}
+        onSearchChange={() => {}}
+        onMoveMeetings={async () => {}}
+        onDeleteMeeting={async () => {}}
+        onCopyShareLink={() => {}}
+      />
+    );
+    expect(botMeetingHtml).toContain('Vinxa Bot');
   });
 });

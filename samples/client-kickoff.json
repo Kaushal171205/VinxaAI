@@ -1,0 +1,25 @@
+{
+  "title": "Acme Corp Client Kickoff",
+  "meetingDate": null,
+  "speakers": [
+    { "id": "mic:0", "displayName": "Jordan", "isOwner": true },
+    { "id": "tab:0", "displayName": "Claire", "isOwner": false }
+  ],
+  "segments": [
+    { "speakerId": "mic:0", "startMs": 3000, "endMs": 10000, "text": "Welcome Claire! Excited to kick off the Acme Corp pilot for your sales engineering team." },
+    { "speakerId": "tab:0", "startMs": 12000, "endMs": 20000, "text": "Thanks Jordan. Our top priority is SSO with Okta and exporting action items to Jira." },
+    { "speakerId": "mic:0", "startMs": 22000, "endMs": 30000, "text": "Let's scope the pilot to twenty five seats with Okta SSO enabled first, and hold Jira sync for phase two." },
+    { "speakerId": "tab:0", "startMs": 32000, "endMs": 38000, "text": "That works for us, twenty five seats with Okta SSO is approved." },
+    { "speakerId": "tab:0", "startMs": 41000, "endMs": 48000, "text": "I'll share our Okta SAML metadata XML with your team by Friday." },
+    { "speakerId": "mic:0", "startMs": 50000, "endMs": 57000, "text": "I'll provision the dedicated staging workspace and send login instructions next Monday." }
+  ],
+  "expected": {
+    "decisions": [
+      { "text": "Scope the pilot to 25 seats with Okta SSO first and defer Jira sync to phase two", "atMs": 32000, "quote": "That works for us, twenty five seats with Okta SSO is approved." }
+    ],
+    "actionItems": [
+      { "task": "Share Okta SAML metadata XML", "owner": "Claire", "due": "by Friday", "atMs": 41000, "quote": "I'll share our Okta SAML metadata XML with your team by Friday." },
+      { "task": "Provision the dedicated staging workspace and send login instructions", "owner": "Jordan", "due": "next Monday", "atMs": 50000, "quote": "I'll provision the dedicated staging workspace and send login instructions next Monday." }
+    ]
+  }
+}

@@ -74,7 +74,7 @@ export function buildNotesSpeakerContext(
   };
 }
 
-function attachSpeakerIdsToNotes(
+export function attachSpeakerIdsToNotes(
   notes: Notes,
   speakerMap: Record<string, string>,
   nameToSpeakerId: Map<string, SpeakerId>

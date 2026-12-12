@@ -10,20 +10,20 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 export function Card({ tone = 'dark', className = '', ...rest }: CardProps) {
   const toneClass =
     tone === 'mint'
-      ? 'bg-mint text-paper-ink border border-paper-line'
-      : 'bg-surface text-ink border border-line';
+      ? 'bg-mint/70 text-paper-ink border border-accent/20'
+      : 'bg-surface text-ink border border-line shadow-soft';
   return <div className={`rounded-card ${toneClass} ${className}`} {...rest} />;
 }
 
 export type PaperProps = React.HTMLAttributes<HTMLDivElement>;
 
 /**
- * White content panel (radius 20px) for transcript, setup card, and notes.
+ * White content panel (radius 16px) for transcript, setup card, and notes.
  */
 export function Paper({ className = '', ...rest }: PaperProps) {
   return (
     <div
-      className={`rounded-card bg-paper text-paper-ink border border-paper-line shadow-xl ${className}`}
+      className={`rounded-card bg-paper text-paper-ink border border-paper-line shadow-card ${className}`}
       {...rest}
     />
   );

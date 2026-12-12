@@ -116,15 +116,73 @@ export type ActionItem = z.infer<typeof ActionItemSchema>;
 export const NotesSchema = z.object({
   title: z.string().default('Meeting Notes'),
   summary: z.string().min(1, 'Summary cannot be empty'),
+  agenda: z.array(z.string()).optional(),
+  minutesOfMeeting: z.array(z.string()).optional(),
   keyPoints: z.array(z.string()).default([]),
   decisions: z.array(DecisionSchema).default([]),
   actionItems: z.array(ActionItemSchema).default([]),
   openQuestions: z.array(z.string()).default([]),
   /** Maps SpeakerId -> name string used when notes were generated, enabling read-time resolution */
-  speakerMap: z.record(z.string()).optional()
+  speakerMap: z.record(z.string()).optional(),
+  /** True when final LLM call failed and notes were built from running_summary fallback */
+  degraded: z.boolean().optional(),
+  /** Number of decisions + action items that passed evidence verification */
+  verifiedCount: z.number().int().nonnegative().optional(),
+  /** Total decisions + action items before evidence verification */
+  totalCount: z.number().int().nonnegative().optional()
 });
 
 export type Notes = z.infer<typeof NotesSchema>;
+
+/**
+ * Ask the Meeting (RAG) Citation & Response Schemas
+ */
+export const AskCitationSchema = z.object({
+  meetingId: z.string(),
+  meetingTitle: z.string(),
+  atMs: z.number().int().nonnegative(),
+  speaker: z.string(),
+  quote: z.string()
+});
+
+export type AskCitation = z.infer<typeof AskCitationSchema>;
+
+export const AskResponseSchema = z.object({
+  answer: z.string().min(1),
+  citations: z.array(AskCitationSchema).default([]),
+  confidence: z.enum(['high', 'low', 'not_found'])
+});
+
+export type AskResponse = z.infer<typeof AskResponseSchema>;
+
+/**
+ * Rolling Summarizer State persisted to meetings.running_summary
+ */
+export const RunningCandidateDecisionSchema = z.object({
+  text: z.string().min(1),
+  atMs: z.number().int().nonnegative(),
+  quote: z.string().default('')
+});
+
+export const RunningCandidateActionItemSchema = z.object({
+  task: z.string().min(1),
+  owner: z.string().nullable().default(null),
+  due: z.string().nullable().default(null),
+  atMs: z.number().int().nonnegative(),
+  quote: z.string().default('')
+});
+
+export const RunningStateSchema = z.object({
+  summarySoFar: z.string().default(''),
+  candidateDecisions: z.array(RunningCandidateDecisionSchema).default([]),
+  candidateActionItems: z.array(RunningCandidateActionItemSchema).default([]),
+  openQuestions: z.array(z.string()).default([]),
+  topics: z.array(z.string()).default([]),
+  lastProcessedAtMs: z.number().int().nonnegative().default(0),
+  processedLineCount: z.number().int().nonnegative().default(0)
+});
+
+export type RunningState = z.infer<typeof RunningStateSchema>;
 
 /**
  * Meeting Summary Schema (for simple summary models & backward compatibility)
@@ -237,6 +295,7 @@ export const ServerTranscriptMessageSchema = z.object({
 export const ServerStatusMessageSchema = z.object({
   type: z.literal('status'),
   status: z.string(),
+  message: z.string().optional(),
   details: z.record(z.unknown()).optional()
 });
 
@@ -248,7 +307,8 @@ export const ServerLatencyMessageSchema = z.object({
 
 export const ServerNotesReadyMessageSchema = z.object({
   type: z.literal('notes_ready'),
-  notes: NotesSchema
+  notes: NotesSchema,
+  shareUrl: z.string().optional()
 });
 
 export const ServerMomentMessageSchema = z.object({
@@ -267,6 +327,19 @@ export const ServerSpeakerNewMessageSchema = z.object({
   speaker: SpeakerRecordSchema,
   triggeringSegmentId: z.string(),
   quote: z.string()
+});
+
+export const ServerSpeakerHintMessageSchema = z.object({
+  type: z.literal('speaker_hint'),
+  speaker: SpeakerRecordSchema,
+  segmentId: z.string(),
+  quote: z.string().default('')
+});
+
+export const ServerSpeakerRetractedMessageSchema = z.object({
+  type: z.literal('speaker_retracted'),
+  speakerId: SpeakerIdSchema,
+  mergedIntoId: SpeakerIdSchema.optional()
 });
 
 export const ServerSpeakerUpdatedMessageSchema = z.object({
@@ -292,6 +365,8 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
   ServerNotesReadyMessageSchema,
   ServerMomentMessageSchema,
   ServerErrorMessageSchema,
+  ServerSpeakerHintMessageSchema,
+  ServerSpeakerRetractedMessageSchema,
   ServerSpeakerNewMessageSchema,
   ServerSpeakerUpdatedMessageSchema,
   ServerSpeakerSuggestionMessageSchema

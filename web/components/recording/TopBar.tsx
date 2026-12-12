@@ -58,7 +58,7 @@ export function TopBar({
           : 'Offline';
 
   return (
-    <header className="w-full bg-stage border-b border-line px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+    <header className="w-full bg-surface border-b border-line px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 shadow-soft">
       {/* Left: REC dot, Title, Timer, Live tag, Latency tag */}
       <div className="flex flex-wrap items-center gap-3 min-w-0">
         <StatusDot status="recording" />

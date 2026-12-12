@@ -3,6 +3,7 @@ import {
   TranscriptEvent,
   ServerMessage,
   Moment,
+  SpeakerId,
   SpeakerRecord,
   encodeFrame
 } from '@wrapup/shared';
@@ -36,6 +37,15 @@ export interface StreamClientCallbacks {
   onError?: (err: Error) => void;
   onConnectionState?: (state: ConnectionState) => void;
   onRefreshToken?: () => Promise<string | null>;
+  onSpeakerHint?: (payload: {
+    speaker: SpeakerRecord;
+    segmentId: string;
+    quote: string;
+  }) => void;
+  onSpeakerRetracted?: (payload: {
+    speakerId: SpeakerId;
+    mergedIntoId?: SpeakerId;
+  }) => void;
   onSpeakerNew?: (payload: {
     speaker: SpeakerRecord;
     triggeringSegmentId: string;
@@ -148,8 +158,11 @@ export class StreamClient {
       return;
     }
 
-    const gatewayWsUrl =
-      process.env.NEXT_PUBLIC_GATEWAY_WS_URL || 'ws://localhost:8080/ws';
+    const gatewayHttpUrl = process.env.NEXT_PUBLIC_GATEWAY_URL;
+    const derivedWsUrl = gatewayHttpUrl
+      ? `${gatewayHttpUrl.replace(/^http/, 'ws').replace(/\/+$/, '')}/stream`
+      : 'ws://localhost:8080/stream';
+    const gatewayWsUrl = process.env.NEXT_PUBLIC_GATEWAY_WS_URL || derivedWsUrl;
     // Replace trailing /ws with /stream if needed
     const baseStreamUrl = gatewayWsUrl.replace(/\/ws\/?$/, '/stream');
     const wsUrl = `${baseStreamUrl}?meetingId=${encodeURIComponent(
@@ -200,13 +213,24 @@ export class StreamClient {
                 this.replayBufferedFrames();
                 resolve();
               }
-              this.callbacks.onStatus?.(msg.status, msg.details);
+              this.callbacks.onStatus?.(msg.status, msg.message ?? msg.details);
             } else if (msg.type === 'transcript') {
               this.callbacks.onTranscript?.(msg.event);
             } else if (msg.type === 'moment') {
               this.callbacks.onMoment?.(msg.moment);
             } else if (msg.type === 'latency') {
               this.callbacks.onLatency?.(msg.latencyMs, msg);
+            } else if (msg.type === 'speaker_hint') {
+              this.callbacks.onSpeakerHint?.({
+                speaker: msg.speaker,
+                segmentId: msg.segmentId,
+                quote: msg.quote
+              });
+            } else if (msg.type === 'speaker_retracted') {
+              this.callbacks.onSpeakerRetracted?.({
+                speakerId: msg.speakerId,
+                mergedIntoId: msg.mergedIntoId
+              });
             } else if (msg.type === 'speaker_new') {
               this.callbacks.onSpeakerNew?.({
                 speaker: msg.speaker,

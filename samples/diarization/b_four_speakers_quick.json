@@ -1,5 +1,6 @@
 {
   "name": "4_speakers_quick_turn_taking",
+  "source": "SYNTHETIC",
   "description": "Four speakers with rapid turn-taking",
   "roster": ["Priya", "Marcus", "Elena", "Devon"],
   "groundTruth": [

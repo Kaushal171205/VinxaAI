@@ -34,16 +34,26 @@ function getCookieToken(): string | null {
 }
 
 function notesToMarkdown(title: string, notes: Notes): string {
-  const lines: string[] = [`# ${notes.title || title}`, '', '## Summary', notes.summary, ''];
+  const lines: string[] = [`# ${notes.title || title}`, '', '## Meeting Summary', notes.summary, ''];
+  if ((notes.agenda ?? []).length > 0) {
+    lines.push('## Agenda');
+    for (const a of notes.agenda ?? []) lines.push(`- ${a}`);
+    lines.push('');
+  }
+  if ((notes.minutesOfMeeting ?? []).length > 0) {
+    lines.push('## Minutes of Meeting (MOM)');
+    for (const m of notes.minutesOfMeeting ?? []) lines.push(`- ${m}`);
+    lines.push('');
+  }
   if (notes.decisions.length > 0) {
-    lines.push('## Decisions');
+    lines.push('## Key Decisions & Results');
     for (const d of notes.decisions) lines.push(`- ${d.text}`);
     lines.push('');
   }
   if (notes.actionItems.length > 0) {
-    lines.push('## Action Items');
+    lines.push('## Action Points');
     for (const a of notes.actionItems) {
-      const meta = [a.owner || 'Unassigned', a.due ? `Due: ${a.due}` : null]
+      const meta = [a.owner || 'Unassigned', a.due ? `Due: ${a.due}` : 'No date stated']
         .filter(Boolean)
         .join(' · ');
       lines.push(`- [ ] ${a.task} (${meta})`);
@@ -56,7 +66,7 @@ function notesToMarkdown(title: string, notes: Notes): string {
     lines.push('');
   }
   if (notes.openQuestions.length > 0) {
-    lines.push('## Open Questions');
+    lines.push('## Unresolved Issues');
     for (const q of notes.openQuestions) lines.push(`- ${q}`);
     lines.push('');
   }
@@ -192,12 +202,14 @@ export default function MeetingDonePage() {
     setTimeout(() => setCopiedMsg(null), 2500);
   };
 
-  const shareUrl =
-    typeof window !== 'undefined' && shareToken
-      ? `${window.location.origin}/n/${shareToken}`
-      : shareToken
-        ? `/n/${shareToken}`
-        : null;
+  const appBaseUrl =
+    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, '') ||
+    (typeof window !== 'undefined' ? window.location.origin : '');
+  const shareUrl = shareToken
+    ? appBaseUrl
+      ? `${appBaseUrl}/share/${shareToken}`
+      : `/share/${shareToken}`
+    : null;
 
   const handleCopyShareLink = async () => {
     if (!shareUrl) return;
@@ -329,18 +341,19 @@ export default function MeetingDonePage() {
     }
   };
 
+  const storeSegments: PublicSegment[] = resolvedLines.map((line, idx) => ({
+    seq: idx,
+    channel: line.channel,
+    speakerId: line.canonicalSpeakerId,
+    speaker: line.displayName,
+    color: line.colorIndex || '#94a3b8',
+    startMs: line.startMs,
+    endMs: line.endMs ?? null,
+    text: line.text
+  }));
+
   const instantSegments: PublicSegment[] =
-    payload?.segments ??
-    resolvedLines.map((line, idx) => ({
-      seq: idx,
-      channel: line.channel,
-      speakerId: line.canonicalSpeakerId,
-      speaker: line.displayName,
-      color: line.colorIndex || '#94a3b8',
-      startMs: line.startMs,
-      endMs: line.endMs ?? null,
-      text: line.text
-    }));
+    payload?.segments && payload.segments.length > 0 ? payload.segments : storeSegments;
 
   const notesReady = Boolean(payload?.notes);
 
@@ -491,6 +504,7 @@ export default function MeetingDonePage() {
 
   const enrichedData: SharedNotesPayload = {
     ...payload!,
+    segments: instantSegments,
     meeting: {
       ...payload!.meeting,
       allowPublicAsk
@@ -527,7 +541,7 @@ export default function MeetingDonePage() {
 
       <SharedNotesView
         data={enrichedData}
-        isOwner={true}
+        isOwner={payload?.meeting.role !== 'member'}
         meetingId={meetingId}
         publicToken={shareToken ?? undefined}
         ownerToken={store.ownerToken || getCookieToken()}

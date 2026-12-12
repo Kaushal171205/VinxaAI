@@ -37,14 +37,21 @@ export interface ProjectChunk {
 
 export async function getAuthorizedProjectMeetings(
   projectId: string,
-  ownerTokenHash: string
+  callerHash: string
 ): Promise<AuthorizedMeeting[]> {
   const rows = await db.execute(sql`
-    SELECT id, title, started_at AS "startedAt"
-    FROM meetings
-    WHERE project_id = ${projectId}::uuid
-      AND owner_token_hash = ${ownerTokenHash}
-    ORDER BY started_at ASC
+    SELECT m.id, m.title, m.started_at AS "startedAt"
+    FROM meetings m
+    WHERE m.project_id = ${projectId}::uuid
+      AND (
+        m.owner_token_hash = ${callerHash}
+        OR EXISTS (
+          SELECT 1 FROM project_members pm
+          WHERE pm.project_id = m.project_id
+            AND pm.member_token_hash = ${callerHash}
+        )
+      )
+    ORDER BY m.started_at ASC
   `);
   return (rows as unknown as Array<Record<string, unknown>>).map((r) => ({
     id: String(r.id),

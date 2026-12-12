@@ -184,6 +184,11 @@ describe('Notes UI components', () => {
 
     const html = renderToStaticMarkup(<SharedNotesView data={payload} isOwner={true} />);
     expect(html).toContain('Priya Sharma');
+    expect(html).toContain('Agenda');
+    expect(html).toContain('Minutes of Meeting (MOM)');
+    expect(html).toContain('Key Decisions &amp; Results');
+    expect(html).toContain('Action Points');
+    expect(html).toContain('Unresolved Issues');
     expect(html).not.toContain('This was a short meeting'); // normal 5-segment 20m meeting
   });
 

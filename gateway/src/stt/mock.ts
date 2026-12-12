@@ -25,7 +25,8 @@ export class MockSttSession implements SttSession {
         isFinal: false,
         startMs: Math.max(0, (this.chunkCount - 3) * 100),
         endMs: this.chunkCount * 100,
-        speakerId: this.opts.diarize ? 0 : undefined
+        speakerId: this.opts.diarize ? 0 : undefined,
+        utteranceId: `mock-${this.opts.channel}-interim`
       });
     }
 
@@ -38,7 +39,9 @@ export class MockSttSession implements SttSession {
         startMs: (this.chunkCount - 10) * 100,
         endMs: this.chunkCount * 100,
         speakerId: this.opts.diarize ? (this.chunkCount > 20 ? 1 : 0) : undefined,
-        confidence: 0.98
+        confidence: 0.98,
+        speechFinal: true,
+        utteranceId: `mock-${this.opts.channel}-final-${this.chunkCount}`
       });
     }
   }

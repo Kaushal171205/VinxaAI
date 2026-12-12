@@ -85,7 +85,7 @@ export const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(functi
         ref={ref}
         id={cbId}
         type="checkbox"
-        className="mt-0.5 h-4 w-4 rounded border-paper-line text-accent-deep focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent accent-[#0b6b73]"
+        className="mt-0.5 h-4 w-4 rounded border-paper-line text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent accent-[#4f46e5]"
         {...rest}
       />
       <span>{label}</span>

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "concurrently -k -p \"[{name}]\" -n \"GATEWAY,WEB\" -c \"cyan,magenta\" \"pnpm --filter gateway dev\" \"pnpm --filter web dev\"",
+    "dev": "concurrently -k -p \"[{name}]\" -n \"GATEWAY,WEB,BOT\" -c \"cyan,magenta,yellow\" \"pnpm --filter gateway dev\" \"pnpm --filter web dev\" \"pnpm --filter bot-service dev\"",
     "typecheck": "pnpm -r --stream typecheck",
     "test": "pnpm -r --stream test",
     "lint": "pnpm -r --stream lint",
@@ -12,5 +12,6 @@
   "devDependencies": {
     "concurrently": "^9.1.2",
     "typescript": "^5.7.3"
-  }
+  },
+  "packageManager": "pnpm@12.26.0+sha512.5b4e5e08e703dcbc8bfe091e747d1cf70b3449d96da39137b050cb4904f3eaa4ce3cf9e45fb09a3290a64f03d8e8b370f95b90ef9a937fd00fb39f83348345a9"
 }

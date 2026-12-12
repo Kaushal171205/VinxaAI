@@ -23,7 +23,7 @@ export function EmptyState({
   onAction?: () => void;
 }) {
   return (
-    <div className="rounded-2xl border border-line bg-surface/70 px-4 py-4 flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
+    <div className="rounded-2xl border border-dashed border-line-soft bg-surface/50 px-5 py-4 flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
       <div className="flex items-center gap-3">
         <span aria-hidden="true" className="w-7 h-7 rounded-full bg-surface-2 border border-line-soft flex items-center justify-center text-xs text-accent">
           {icon}
@@ -57,13 +57,13 @@ export function SummaryCard({
   talkStats: SpeakerTalkStat[];
 }) {
   return (
-    <section id="summary" className="scroll-mt-32 rounded-card border border-line bg-surface p-5 sm:p-6 space-y-5">
-      <h2 className="text-lg font-bold text-ink">Summary</h2>
-      <p className="text-[18px] leading-relaxed text-ink max-w-prose">
+    <section id="summary" className="scroll-mt-32 rounded-card border border-line/90 bg-surface p-6 sm:p-7 space-y-5">
+      <h2 className="text-lg font-bold tracking-tight text-ink">Summary</h2>
+      <p className="text-base sm:text-[17px] leading-[1.7] text-ink/95 max-w-prose">
         {summary}
       </p>
 
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="rounded-2xl border border-line bg-surface-2 px-3.5 py-2.5">
           <span className="block text-[11px] uppercase tracking-wider text-muted">Duration</span>
           <span className="font-mono text-sm font-bold text-ink">{durationMinutes > 0 ? `${durationMinutes} min` : '<1 min'}</span>

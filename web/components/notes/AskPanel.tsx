@@ -189,18 +189,18 @@ export function AskPanel({
       )}
 
       {statusMsg && (
-        <p className="text-xs text-cyan-300 animate-pulse">{statusMsg}</p>
+        <p className="text-xs text-accent animate-pulse">{statusMsg}</p>
       )}
 
       {errorMsg && (
-        <p className="text-xs text-rose-300 bg-rose-950/50 border border-rose-800/60 rounded-lg px-3 py-2">
+        <p className="text-xs text-danger bg-danger-bg border border-danger/30 rounded-lg px-3 py-2">
           {errorMsg}
         </p>
       )}
 
       {(streamedAnswer || result) && (
         <div className="space-y-3 pt-1">
-          <p className="text-sm text-slate-200 leading-relaxed whitespace-pre-wrap">
+          <p className="text-sm text-ink leading-relaxed whitespace-pre-wrap">
             {streamedAnswer}
           </p>
 
@@ -212,7 +212,7 @@ export function AskPanel({
                   type="button"
                   title={cit.quote}
                   onClick={() => onSelectCitation?.(cit)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-xs text-cyan-200 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-mint hover:bg-accent/15 border border-accent/30 text-xs font-medium text-accent-deep transition-colors"
                 >
                   <span>
                     {scope === 'all' ? `${cit.meetingTitle} · ` : ''}

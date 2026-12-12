@@ -182,6 +182,7 @@ describe('Gate M1: Speaker Registry API & Public Share Integration', () => {
       lastTabSpeakerId: null,
       pendingAfterGap: false,
       lastFrameTMs: { mic: -1, tab: -1 },
+      activeInterimId: { mic: null, tab: null },
       tabAudioBuffer: new TabAudioBuffer(meetingId),
       checkedSplitSpeakers: new Set(),
       nameSuggestionTimer: null,

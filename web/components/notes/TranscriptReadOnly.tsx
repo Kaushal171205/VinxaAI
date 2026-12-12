@@ -40,7 +40,7 @@ export function TranscriptReadOnly({
   }, [segments, query]);
 
   const showAll = expanded || query.trim().length > 0 || highlightedSeq !== null;
-  const visible = showAll ? filtered : filtered.slice(0, 8);
+  const visible = showAll ? filtered : filtered.slice(0, 25);
 
   return (
     <section id="transcript" className="scroll-mt-32 space-y-4 pb-12">
@@ -56,7 +56,7 @@ export function TranscriptReadOnly({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search transcript…"
-            className="rounded-pill border border-line bg-surface-2 px-3.5 py-1.5 text-xs text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent"
+            className="rounded-pill border border-line bg-surface px-3.5 py-1.5 text-xs text-ink placeholder:text-muted-2 focus:outline-none focus:ring-2 focus:ring-accent shadow-soft"
           />
           <button
             type="button"
@@ -78,7 +78,7 @@ export function TranscriptReadOnly({
             : `No transcript lines match "${query}".`}
         </div>
       ) : (
-        <div className="rounded-card border border-line bg-surface divide-y divide-line/60 overflow-hidden print-expand">
+        <div className="rounded-card border border-line bg-surface divide-y divide-line/80 overflow-hidden shadow-soft print-expand">
           {visible.map((seg) => {
             const isHighlighted = highlightedSeq === seg.seq;
             return (
@@ -86,7 +86,7 @@ export function TranscriptReadOnly({
                 key={seg.seq}
                 id={`seg-${seg.seq}`}
                 className={`px-4 sm:px-5 py-3.5 transition-colors duration-300 ${
-                  isHighlighted ? 'bg-accent/15 ring-2 ring-inset ring-accent' : ''
+                  isHighlighted ? 'bg-mint/70 ring-2 ring-inset ring-accent' : 'hover:bg-surface-2/60'
                 }`}
               >
                 <div className="flex flex-wrap items-center gap-2.5 mb-1.5">
@@ -108,7 +108,7 @@ export function TranscriptReadOnly({
         </div>
       )}
 
-      {!showAll && filtered.length > 8 && (
+      {!showAll && filtered.length > 25 && (
         <div className="no-print flex justify-center">
           <button
             type="button"

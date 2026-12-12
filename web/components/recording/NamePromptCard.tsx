@@ -100,6 +100,7 @@ export function NamePromptCard({
     };
   }, [ownerDocument, ownerWindow]);
 
+  // Reset local state & start 20s auto-collapse timer when a different speakerId is prompted
   useEffect(() => {
     setOtherInput('');
     setShowOtherInput(false);
@@ -112,7 +113,7 @@ export function NamePromptCard({
     }, 20_000);
 
     return () => clearTimeout(timer);
-  }, [currentPrompt?.speakerId, currentPrompt?.triggeringSegmentId]);
+  }, [currentPrompt?.speakerId]);
 
   useEffect(() => {
     if (!currentPrompt || isCollapsed || isUserTypingElsewhere || !ownerDocument || !ownerWindow) return;
@@ -326,37 +327,50 @@ export function NamePromptCard({
                   );
                 })}
 
-            {variant === 'full' && (
-              <>
-                {!showOtherInput ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowOtherInput(true)}
-                    className="rounded-pill border border-dashed border-paper-muted/50 bg-paper px-3 py-1 text-xs font-semibold text-paper-ink hover:border-accent-deep"
-                  >
-                    {isRosterFull ? 'Someone new...' : 'Other...'}
-                  </button>
-                ) : (
-                  <form onSubmit={handleOtherSubmit} className="inline-flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      aria-label="Custom speaker name"
-                      value={otherInput}
-                      onChange={(e) => setOtherInput(e.target.value)}
-                      placeholder="Enter name..."
-                      autoFocus
-                      maxLength={40}
-                      className="rounded-pill border border-paper-line bg-paper px-3 py-1 text-xs text-paper-ink focus:outline-none focus:ring-2 focus:ring-accent"
-                    />
-                    <button
-                      type="submit"
-                      className="rounded-pill bg-accent text-accent-ink px-3 py-1 text-xs font-bold"
-                    >
-                      Save
-                    </button>
-                  </form>
-                )}
-              </>
+            {!showOtherInput ? (
+              <button
+                type="button"
+                onClick={() => setShowOtherInput(true)}
+                className="rounded-pill border border-dashed border-paper-muted/50 bg-paper px-3 py-1 text-xs font-semibold text-paper-ink hover:border-accent-deep"
+              >
+                {isRosterFull ? 'Someone new...' : 'Other...'}
+              </button>
+            ) : (
+              <form onSubmit={handleOtherSubmit} className="inline-flex items-center gap-1.5">
+                <input
+                  type="text"
+                  aria-label="Custom speaker name"
+                  value={otherInput}
+                  onChange={(e) => setOtherInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Escape') {
+                      setShowOtherInput(false);
+                      setOtherInput('');
+                    }
+                  }}
+                  placeholder="Enter name..."
+                  autoFocus
+                  maxLength={40}
+                  className="select-text rounded-pill border border-paper-line bg-paper px-3 py-1 text-xs text-paper-ink focus:outline-none focus:ring-2 focus:ring-accent"
+                />
+                <button
+                  type="submit"
+                  className="rounded-pill bg-accent text-accent-ink px-3 py-1 text-xs font-bold"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowOtherInput(false);
+                    setOtherInput('');
+                  }}
+                  className="rounded-pill border border-paper-line bg-paper px-2.5 py-1 text-xs font-semibold text-paper-muted hover:text-paper-ink"
+                >
+                  Cancel
+                </button>
+              </form>
             )}
 
             <button

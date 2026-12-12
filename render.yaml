@@ -1,0 +1,64 @@
+services:
+  - type: web
+    name: vinxa-gateway
+    runtime: docker
+    dockerfilePath: ./gateway/Dockerfile
+    dockerContext: .
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: GATEWAY_PORT
+        value: 8080
+      - key: DATABASE_URL
+        sync: false
+      - key: STT_PROVIDER
+        value: deepgram
+      - key: DEEPGRAM_API_KEY
+        sync: false
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: LLM_API_KEY
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: BOT_SERVICE_URL
+        sync: false
+      - key: BOT_SERVICE_SECRET
+        sync: false
+      - key: BOT_MAX_PER_OWNER
+        value: 2
+
+  - type: web
+    name: vinxa-bot-service
+    runtime: docker
+    dockerfilePath: ./bot-service/Dockerfile
+    dockerContext: .
+    plan: starter
+    healthCheckPath: /health
+    disk:
+      name: bot-profiles
+      mountPath: /data/bot-profiles
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: BOT_SERVICE_PORT
+        value: 8090
+      - key: BOT_HEADLESS
+        value: "true"
+      - key: BOT_PROFILES_DIR
+        value: /data/bot-profiles
+      - key: BOT_MAX_CONCURRENT
+        value: 3
+      - key: GATEWAY_INTERNAL_URL
+        sync: false
+      - key: BOT_GATEWAY_WS_URL
+        sync: false
+      - key: BOT_SERVICE_SECRET
+        sync: false

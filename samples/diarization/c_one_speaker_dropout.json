@@ -1,5 +1,6 @@
 {
   "name": "1_speaker_dropout_split",
+  "source": "SYNTHETIC",
   "description": "Single speaker split across two Deepgram IDs after a 1s quality dropout",
   "roster": ["Priya"],
   "groundTruth": [

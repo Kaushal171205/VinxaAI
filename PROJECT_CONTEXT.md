@@ -22,4 +22,17 @@ NON-NEGOTIABLE RULES:
 8. Do not build features outside the current phase.
 9. Hackathon priorities: it must demo reliably on stage. Reliability beats cleverness.
 
+## DIARIZATION DESIGN (binding for all agents)
+
+1. Two layers of speaker identity:
+   a. Channel separation: mic channel is ALWAYS the local user ("You" or their entered name). It is never diarized (exception: optional "shared mic" mode, see below).
+   b. Tab channel: Deepgram streaming with diarize=true. Raw speaker integers from Deepgram are mapped to stable internal IDs.
+2. Every segment stores the RAW internal speaker ID ("tab:0", "tab:1", "mic:0"). It never stores a display name. Display names are resolved at READ/RENDER time via: canonical(id) -> name. This is what makes renames, merges and reassignments retroactive.
+3. Resolution order for display: user-confirmed name > "Speaker N" fallback. Aliases (merges) resolve BEFORE the name lookup.
+4. Speaker labels are only trusted on FINAL STT results. Interim results never trigger naming prompts or speaker changes.
+5. We NEVER auto-merge speakers or auto-assign names. Heuristics may SUGGEST; only the user's action changes state. All user actions are recorded in an append-only edit log and are undoable.
+6. The LLM never invents names. Unnamed speakers stay "Speaker N" in notes.
+7. Honest limitations (must appear in README): diarization can split one person into two IDs (bad connection, device change) or mix two similar voices; short replies ("yeah") are the most error-prone.
+8. Do not rely on memory for provider parameter names. Before using any Deepgram parameter (diarize, multichannel, model, endpointing, utterance_end_ms), check the current official docs and cite the page in a code comment. If streaming diarization is unsupported on the chosen model, tell me before proceeding.
+
 When you finish a task, output: (a) what you built, (b) how to run it, (c) how you verified it, (d) known limitations.

@@ -13,14 +13,17 @@ export interface AppendSegmentParams {
   text: string;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * Appends a final transcript segment to the database
  */
 export async function appendSegment(params: AppendSegmentParams): Promise<Segment> {
+  const validId = params.id && UUID_RE.test(params.id) ? params.id : undefined;
   const [segment] = await db
     .insert(segments)
     .values({
-      ...(params.id ? { id: params.id } : {}),
+      ...(validId ? { id: validId } : {}),
       meetingId: params.meetingId,
       speaker: params.speaker,
       speakerId: params.speakerId ?? null,

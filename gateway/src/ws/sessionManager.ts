@@ -2,6 +2,15 @@ import crypto from 'node:crypto';
 import { WebSocket } from 'ws';
 import { AudioChannel, SpeakerId, SpeakerRecord, TranscriptEvent, ServerMessage } from '@wrapup/shared';
 import { SttSession, createSttProvider } from '../stt/index.js';
+
+function createNoopSttSession(): SttSession {
+  return {
+    sendAudio: () => {},
+    onResult: () => {},
+    onError: () => {},
+    close: async () => {}
+  };
+}
 import { appendSegment, updateMeetingStatus, getMeetingById } from '../db/repos/index.js';
 import { config } from '../config.js';
 import { Timeline } from '../timeline/index.js';
@@ -10,6 +19,8 @@ import { smoothSegments } from '../diarization/smoothing.js';
 import { scoreSplitCandidate, checkSplitWithLlm } from '../diarization/splitDetector.js';
 import { suggestSpeakerNames } from '../diarization/nameSuggester.js';
 import { TabAudioBuffer } from '../diarization/tabAudioBuffer.js';
+import { rollingNotesManager } from '../notes/rolling.js';
+import { SpeakerLatencyTracker } from '../diarization/latencyTracker.js';
 
 export interface ActiveSession {
   meetingId: string;
@@ -31,8 +42,10 @@ export interface ActiveSession {
   lastTabSpeakerId: SpeakerId | null;
   pendingAfterGap: boolean;
   lastFrameTMs: Record<AudioChannel, number>;
+  activeInterimId: Record<AudioChannel, string | null>;
   tabAudioBuffer: TabAudioBuffer;
   checkedSplitSpeakers: Set<SpeakerId>;
+  latencyTracker: SpeakerLatencyTracker;
   nameSuggestionTimer: NodeJS.Timeout | null;
   pendingSegments: Array<{
     id: string;
@@ -45,6 +58,7 @@ export interface ActiveSession {
     text: string;
   }>;
   flushTimer: NodeJS.Timeout | null;
+  flushInFlight?: Promise<void> | null;
 
   latencyHistory: number[];
   latencyTimer: NodeJS.Timeout | null;
@@ -55,12 +69,63 @@ export interface ActiveSession {
 
 export class SessionManager {
   private sessions = new Map<string, ActiveSession>();
+  private teardownPromises = new Map<string, Promise<void>>();
   private readonly RECONNECT_GRACE_MS = 60 * 1000; // 60 seconds
   private readonly MAX_SESSION_DURATION_MS = 4 * 60 * 60 * 1000; // 4 hours
   private readonly MAX_BUFFERED_BYTES = 512 * 1024; // 512 KB
 
   getSession(meetingId: string): ActiveSession | undefined {
     return this.sessions.get(meetingId);
+  }
+
+  private emittedBotNameSuggestions = new Map<string, Set<string>>();
+
+  updateBotParticipants(
+    meetingId: string,
+    participants: Array<{ name: string; role?: string; speaking?: boolean }>,
+    botName: string
+  ): void {
+    const session = this.sessions.get(meetingId);
+    if (!session) return;
+
+    const nonBot = participants
+      .map((p) => ({ ...p, name: p.name.trim() }))
+      .filter((p) => p.name && p.name !== botName);
+
+    const names = Array.from(new Set(nonBot.map((p) => p.name)));
+    if (names.length > 0) {
+      session.roster = names;
+    }
+
+    const activeSpeakers = nonBot.filter((p) => p.speaking);
+    if (activeSpeakers.length === 1 && session.lastTabSpeakerId) {
+      const targetId = session.lastTabSpeakerId;
+      const spk = session.speakerTracker.getSpeakers().find((s) => s.id === targetId);
+      const isUnnamed = !spk?.displayName || /^Speaker \d+$/i.test(spk.displayName);
+      if (spk && isUnnamed) {
+        const dedupeKey = `${targetId}:${activeSpeakers[0].name}`;
+        let sent = this.emittedBotNameSuggestions.get(meetingId);
+        if (!sent) {
+          sent = new Set<string>();
+          this.emittedBotNameSuggestions.set(meetingId, sent);
+        }
+        if (!sent.has(dedupeKey)) {
+          sent.add(dedupeKey);
+          const latestSeg = session.timeline
+            .getFinalizedSegments()
+            .filter((s) => s.resolvedSpeakerId === targetId)
+            .pop();
+          this.broadcastToSession(session, {
+            type: 'speaker_suggestion',
+            kind: 'name',
+            speakerId: targetId,
+            name: activeSpeakers[0].name,
+            reason: 'From meeting active speaker',
+            evidenceSegmentId: latestSeg?.id ?? ''
+          });
+        }
+      }
+    }
   }
 
   renameSpeaker(meetingId: string, oldName: string, newName: string): void {
@@ -86,11 +151,93 @@ export class SessionManager {
     }
   }
 
+  emitBotInterimCaption(
+    meetingId: string,
+    seg: { speaker: string; speakerId: string; startMs: number; endMs: number; text: string }
+  ): void {
+    const session = this.sessions.get(meetingId);
+    if (!session) return;
+
+    const speakerId = seg.speakerId as SpeakerId;
+    const existing = session.speakerTracker.getSpeakers().find((s) => s.id === speakerId);
+    if (!existing) {
+      const palette = ['#38BDF8', '#A78BFA', '#34D399', '#FBBF24', '#F472B6', '#FB7185'];
+      const idx = session.speakerTracker.getSpeakers().length % palette.length;
+      session.speakerTracker.upsertInMemory({
+        id: speakerId,
+        firstSeenMs: seg.startMs,
+        color: palette[idx],
+        displayName: seg.speaker,
+        aliasOf: null
+      });
+    }
+
+    const event: TranscriptEvent = {
+      id: `interim_${speakerId}`,
+      speaker: seg.speaker,
+      speakerId,
+      channel: 'tab',
+      startMs: seg.startMs,
+      endMs: seg.endMs,
+      text: seg.text,
+      isFinal: false
+    };
+    this.broadcastToSession(session, { type: 'transcript', event });
+  }
+
+  emitBotCaptionSegment(
+    meetingId: string,
+    seg: { id?: string; speaker: string; speakerId: string; startMs: number; endMs: number; text: string }
+  ): void {
+    const session = this.sessions.get(meetingId);
+    if (!session) return;
+
+    const speakerId = seg.speakerId as SpeakerId;
+    const existing = session.speakerTracker.getSpeakers().find((s) => s.id === speakerId);
+    if (!existing) {
+      const palette = ['#38BDF8', '#A78BFA', '#34D399', '#FBBF24', '#F472B6', '#FB7185'];
+      const idx = session.speakerTracker.getSpeakers().length % palette.length;
+      session.speakerTracker.upsertInMemory({
+        id: speakerId,
+        firstSeenMs: seg.startMs,
+        color: palette[idx],
+        displayName: seg.speaker,
+        aliasOf: null
+      });
+    } else if (existing.displayName !== seg.speaker) {
+      session.speakerTracker.upsertInMemory({
+        ...existing,
+        displayName: seg.speaker
+      });
+    }
+    if (!session.roster.includes(seg.speaker)) {
+      session.roster = [...session.roster, seg.speaker];
+    }
+
+    const segId = seg.id || `bot_${crypto.randomUUID().slice(0, 8)}`;
+    const event: TranscriptEvent = {
+      id: segId,
+      speaker: seg.speaker,
+      speakerId,
+      channel: 'tab',
+      startMs: seg.startMs,
+      endMs: seg.endMs,
+      text: seg.text,
+      isFinal: true
+    };
+    this.broadcastToSession(session, { type: 'transcript', event });
+    this.broadcastToSession(session, {
+      type: 'speaker_updated',
+      speakers: session.speakerTracker.getSpeakers()
+    });
+  }
+
   async createOrResumeSession(
     meetingId: string,
     socket: WebSocket,
     userName = 'You',
-    language = 'en'
+    language = 'en',
+    opts?: { skipStt?: boolean }
   ): Promise<ActiveSession> {
     const existing = this.sessions.get(meetingId);
 
@@ -114,23 +261,30 @@ export class SessionManager {
       return existing;
     }
 
-    // Initialize new STT Provider
-    const sttProvider = createSttProvider(config.STT_PROVIDER, config.DEEPGRAM_API_KEY);
+    // Initialize new STT Provider (skipped for bot meetings that use Playwright/Chromium captions)
+    let micSession: SttSession;
+    let tabSession: SttSession;
+    if (opts?.skipStt) {
+      micSession = createNoopSttSession();
+      tabSession = createNoopSttSession();
+    } else {
+      const sttProvider = createSttProvider(config.STT_PROVIDER, config.DEEPGRAM_API_KEY);
 
-    // Create dual STT sessions: mic (diarize only if SHARED_MIC_MODE=true) and tab (diarize=true)
-    const micSession = sttProvider.createSession({
-      channel: 'mic',
-      language,
-      diarize: config.SHARED_MIC_MODE,
-      sampleRate: 16000
-    });
+      // Create dual STT sessions: mic (diarize only if SHARED_MIC_MODE=true) and tab (diarize=true)
+      micSession = sttProvider.createSession({
+        channel: 'mic',
+        language,
+        diarize: config.SHARED_MIC_MODE,
+        sampleRate: 16000
+      });
 
-    const tabSession = sttProvider.createSession({
-      channel: 'tab',
-      language,
-      diarize: true,
-      sampleRate: 16000
-    });
+      tabSession = sttProvider.createSession({
+        channel: 'tab',
+        language,
+        diarize: true,
+        sampleRate: 16000
+      });
+    }
 
     const speakerTracker = new SpeakerTracker({
       meetingId,
@@ -170,11 +324,14 @@ export class SessionManager {
       lastTabSpeakerId: null,
       pendingAfterGap: false,
       lastFrameTMs: { mic: -1, tab: -1 },
+      activeInterimId: { mic: null, tab: null },
       tabAudioBuffer: new TabAudioBuffer(meetingId),
       checkedSplitSpeakers: new Set(),
+      latencyTracker: new SpeakerLatencyTracker(),
       nameSuggestionTimer: null,
       pendingSegments: [],
       flushTimer: null,
+      flushInFlight: null,
       latencyHistory: [],
       latencyTimer: null,
       bufferedBytes: 0,
@@ -223,35 +380,52 @@ export class SessionManager {
       const lagMs = Math.max(0, elapsedWallClock - r.endMs);
       session.latencyHistory.push(lagMs);
 
-      const effectiveEndMs = r.endMs ?? r.startMs + Math.max(500, r.text.length * 60);
+      const rawDurationMs = Math.max(200, (r.endMs ?? r.startMs + 500) - r.startMs);
+      const clientTMs = session.lastFrameTMs[channel];
+      // Keep mic and tab timestamps aligned to the shared AudioContext timeline
+      // even if mic was muted or a Deepgram stream reconnected.
+      const alignedStartMs =
+        clientTMs >= 0 && Math.abs(clientTMs - r.startMs) > 4000
+          ? Math.max(0, clientTMs - rawDurationMs)
+          : r.startMs;
+      const effectiveEndMs = alignedStartMs + rawDurationMs;
 
       // 1. Echo guard MUST run BEFORE speaker tracking so echo never creates a phantom speaker
       if (channel === 'mic' && r.isFinal) {
         if (
           session.timeline.checkEcho({
-            startMs: r.startMs,
+            startMs: alignedStartMs,
             endMs: effectiveEndMs,
             text: r.text
           })
         ) {
           console.log(
-            `[EchoGuard] echo_suppressed: Dropped mic segment "${r.text}" (startMs: ${r.startMs}, endMs: ${effectiveEndMs})`
+            `[EchoGuard] echo_suppressed: Dropped mic segment "${r.text}" (startMs: ${alignedStartMs}, endMs: ${effectiveEndMs})`
           );
           this.broadcastToSession(session, {
             type: 'status',
             status: 'echo_suppressed',
-            details: { text: r.text, startMs: r.startMs }
+            details: { text: r.text, startMs: alignedStartMs }
           });
           return;
         }
       }
 
       // 2. Track stable internal SpeakerId & resolve displayName via @wrapup/shared
-      const segmentId = crypto.randomUUID();
+      const segmentId = r.utteranceId ?? crypto.randomUUID();
+      const firstWordMs = r.words?.[0]?.startMs ?? alignedStartMs;
+      const traceKey = `${channel}:${r.speakerId ?? 0}`;
+      if (!r.isFinal) {
+        session.latencyTracker.recordInterim(traceKey, firstWordMs);
+      } else {
+        session.latencyTracker.recordFinal(traceKey, firstWordMs);
+      }
+
       const observed = session.speakerTracker.observeResult({
         channel,
         rawSpeakerIndex: r.speakerId,
-        startMs: r.startMs,
+        startMs: alignedStartMs,
+        endMs: effectiveEndMs,
         text: r.text,
         segmentId,
         isFinal: r.isFinal
@@ -264,7 +438,7 @@ export class SessionManager {
         id: segmentId,
         channel,
         text: r.text,
-        startMs: r.startMs,
+        startMs: alignedStartMs,
         endMs: effectiveEndMs,
         isFinal: r.isFinal,
         speakerId: r.speakerId,
@@ -277,9 +451,26 @@ export class SessionManager {
         return;
       }
 
-      // 4. Emit 'speaker_new' if this is the first substantive (>= 4 words) FINAL line for this ID
+      // 4a. Emit 'speaker_hint' immediately on tentative speaker (no DB write, no name prompt)
+      if (observed.speakerHintEvent) {
+        session.latencyTracker.recordSpeakerHint(traceKey);
+        this.broadcastToSession(session, observed.speakerHintEvent);
+        this.broadcastToSession(session, {
+          type: 'status',
+          status: 'speaker_latency_trace',
+          details: { traces: session.latencyTracker.getTraces() }
+        });
+      }
+
+      // 4b. Emit 'speaker_new' once FINAL gate (>=1s speech OR >=2 words, non-filler) passes
       if (observed.speakerNewEvent) {
+        session.latencyTracker.recordSpeakerNew(traceKey);
         this.broadcastToSession(session, observed.speakerNewEvent);
+        this.broadcastToSession(session, {
+          type: 'status',
+          status: 'speaker_latency_trace',
+          details: { traces: session.latencyTracker.getTraces() }
+        });
         if (channel === 'tab') {
           this.evaluateSplitSuggestion(session, observed.speakerNewEvent, r.confidence).catch(
             () => {}
@@ -303,7 +494,7 @@ export class SessionManager {
 
       // 6. Persist final segments with raw speaker_id & smooth isolated backchannels
       if (segment.isFinal) {
-        session.pendingSegments.push({
+        const pendingRow = {
           id: segment.id,
           meetingId: session.meetingId,
           speaker: segment.speaker,
@@ -311,6 +502,20 @@ export class SessionManager {
           channel: segment.channel,
           startMs: segment.startMs,
           endMs: segment.endMs,
+          text: segment.text
+        };
+        const pendingIdx = session.pendingSegments.findIndex((p) => p.id === segment.id);
+        if (pendingIdx >= 0) {
+          session.pendingSegments[pendingIdx] = pendingRow;
+        } else {
+          session.pendingSegments.push(pendingRow);
+        }
+
+        // Non-blocking background rolling summary (every 45s or 40 lines, concurrency=1)
+        rollingNotesManager.onFinalSegment(session.meetingId, {
+          startMs: segment.startMs,
+          endMs: segment.endMs,
+          speakerLabel: resolved.displayName || segment.speaker,
           text: segment.text
         });
 
@@ -333,6 +538,13 @@ export class SessionManager {
               pending.speaker = session.speakerTracker.resolveDisplayName(ch.afterSpeakerId).displayName;
             }
           }
+          if (changes.length > 0) {
+            // Non-blocking retroactive smoothing: broadcast updated speaker state
+            this.broadcastToSession(session, {
+              type: 'speaker_updated',
+              speakers: session.speakerTracker.getSpeakers()
+            });
+          }
         }
 
         // Flush immediately if batch is getting large
@@ -351,23 +563,39 @@ export class SessionManager {
   }
 
   private async flushPendingSegments(session: ActiveSession): Promise<void> {
+    if (session.flushInFlight) {
+      await session.flushInFlight;
+    }
     if (session.pendingSegments.length === 0) return;
 
-    const toFlush = session.pendingSegments.splice(0, session.pendingSegments.length);
-    for (const seg of toFlush) {
-      try {
-        await appendSegment({
-          id: seg.id,
-          meetingId: seg.meetingId,
-          speaker: seg.speaker,
-          speakerId: seg.speakerId,
-          channel: seg.channel,
-          startMs: seg.startMs,
-          endMs: seg.endMs,
-          text: seg.text
-        });
-      } catch (dbErr) {
-        console.error('[DB Segment Persist Error]:', dbErr);
+    const run = (async () => {
+      while (session.pendingSegments.length > 0) {
+        const toFlush = session.pendingSegments.splice(0, session.pendingSegments.length);
+        for (const seg of toFlush) {
+          try {
+            await appendSegment({
+              id: seg.id,
+              meetingId: seg.meetingId,
+              speaker: seg.speaker,
+              speakerId: seg.speakerId,
+              channel: seg.channel,
+              startMs: seg.startMs,
+              endMs: seg.endMs,
+              text: seg.text
+            });
+          } catch (dbErr) {
+            console.error('[DB Segment Persist Error]:', dbErr);
+          }
+        }
+      }
+    })();
+
+    session.flushInFlight = run;
+    try {
+      await run;
+    } finally {
+      if (session.flushInFlight === run) {
+        session.flushInFlight = null;
       }
     }
   }
@@ -409,30 +637,74 @@ export class SessionManager {
     }
   }
 
-  async teardownSession(meetingId: string, reason = 'normal'): Promise<void> {
+  async teardownSession(meetingId: string, reason = 'normal', closeSockets = true): Promise<void> {
+    const existingTeardown = this.teardownPromises.get(meetingId);
+    if (existingTeardown) {
+      await existingTeardown;
+      if (closeSockets) {
+        const remaining = this.sessions.get(meetingId);
+        if (remaining) {
+          this.sessions.delete(meetingId);
+          this.closeSocketsForSession(remaining, reason);
+          rollingNotesManager.clearMeeting(meetingId);
+        }
+      }
+      return;
+    }
+
     const session = this.sessions.get(meetingId);
     if (!session) return;
 
+    const run = (async () => {
+      if (closeSockets) {
+        this.sessions.delete(meetingId);
+      }
+
+      // Clear timers
+      if (session.disconnectTimer) clearTimeout(session.disconnectTimer);
+      if (session.maxDurationTimer) clearTimeout(session.maxDurationTimer);
+      if (session.flushTimer) clearInterval(session.flushTimer);
+      if (session.latencyTimer) clearInterval(session.latencyTimer);
+      if (session.nameSuggestionTimer) clearInterval(session.nameSuggestionTimer);
+
+      // Flush segments already queued before closing STT
+      await this.flushPendingSegments(session);
+
+      // Close STT sessions cleanly & finalize buffered tab WAV for optional re-diarization
+      await Promise.allSettled([
+        session.micSession.close(),
+        session.tabSession.close(),
+        session.tabAudioBuffer.finalizeToWav()
+      ]);
+
+      // Flush any trailing final segments emitted during STT close()
+      await this.flushPendingSegments(session);
+
+      if (closeSockets) {
+        this.closeSocketsForSession(session, reason);
+        rollingNotesManager.clearMeeting(meetingId);
+      }
+    })();
+
+    this.teardownPromises.set(meetingId, run);
+    try {
+      await run;
+    } finally {
+      if (this.teardownPromises.get(meetingId) === run) {
+        this.teardownPromises.delete(meetingId);
+      }
+    }
+  }
+
+  closeMeetingSockets(meetingId: string, reason = 'normal'): void {
+    const session = this.sessions.get(meetingId);
+    if (!session) return;
     this.sessions.delete(meetingId);
+    this.closeSocketsForSession(session, reason);
+    rollingNotesManager.clearMeeting(meetingId);
+  }
 
-    // Clear timers
-    if (session.disconnectTimer) clearTimeout(session.disconnectTimer);
-    if (session.maxDurationTimer) clearTimeout(session.maxDurationTimer);
-    if (session.flushTimer) clearInterval(session.flushTimer);
-    if (session.latencyTimer) clearInterval(session.latencyTimer);
-    if (session.nameSuggestionTimer) clearInterval(session.nameSuggestionTimer);
-
-    // Final segment flush
-    await this.flushPendingSegments(session);
-
-    // Close STT sessions cleanly & finalize buffered tab WAV for optional re-diarization
-    await Promise.allSettled([
-      session.micSession.close(),
-      session.tabSession.close(),
-      session.tabAudioBuffer.finalizeToWav()
-    ]);
-
-    // Close all sockets if open
+  private closeSocketsForSession(session: ActiveSession, reason: string): void {
     for (const sock of session.sockets) {
       if (sock.readyState === WebSocket.OPEN) {
         try {

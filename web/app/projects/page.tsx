@@ -2,16 +2,22 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { AppShell } from '@/components/layout/AppShell';
 import {
+  BotSessionView,
   createProjectApi,
   deleteProjectApi,
+  fetchBotsApi,
   fetchProjects,
+  joinProjectByCodeApi,
   ProjectSummary,
   restoreWorkspaceKeyApi,
   UnassignedSummary,
   updateProjectApi
 } from '@/lib/projects/api';
 import { ProjectCard } from '@/components/projects/ProjectCard';
+import { SendBotModal } from '@/components/projects/SendBotModal';
+import { BotSessionBanner } from '@/components/projects/BotSessionBanner';
 
 export default function ProjectsHomePage() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -43,13 +49,26 @@ export default function ProjectsHomePage() {
   const [restoreKey, setRestoreKey] = useState('');
   const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
 
+  // Join by access code panel
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [joinCode, setJoinCode] = useState('');
+  const [joinMsg, setJoinMsg] = useState<string | null>(null);
+
+  // Bot sessions & modal
+  const [botModalOpen, setBotModalOpen] = useState(false);
+  const [bots, setBots] = useState<BotSessionView[]>([]);
+
   const load = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const data = await fetchProjects(showArchived);
+      const [data, botsData] = await Promise.all([
+        fetchProjects(showArchived),
+        fetchBotsApi().catch(() => ({ bots: [] }))
+      ]);
       setProjects(data.projects);
       setUnassigned(data.unassigned);
+      setBots(botsData.bots);
     } catch (err) {
       const e = err as Error & { status?: number };
       if (e.status === 401) {
@@ -137,54 +156,83 @@ export default function ProjectsHomePage() {
     }
   };
 
+  const handleJoinByCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setJoinMsg(null);
+    try {
+      await joinProjectByCodeApi(joinCode.trim());
+      setJoinOpen(false);
+      setJoinCode('');
+      await load();
+    } catch (err) {
+      setJoinMsg((err as Error).message);
+    }
+  };
+
   const filteredProjects = projects.filter((p) =>
     p.name.toLowerCase().includes(query.trim().toLowerCase())
   );
 
   return (
-    <div className="min-h-screen bg-stage text-ink">
-      <header className="border-b border-line bg-stage/95 sticky top-0 z-20 backdrop-blur">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/"
-              className="inline-flex items-center gap-2 text-sm font-extrabold tracking-tight text-ink"
-            >
-              <span aria-hidden="true" className="w-4 h-4 rounded bg-accent inline-block" />
-              <span>WrapUp</span>
-            </Link>
-            <span aria-hidden="true" className="text-muted">/</span>
-            <span className="text-sm font-semibold text-accent">Projects</span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setRestoreOpen((v) => !v)}
-              className="rounded-pill border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface-2 min-h-[36px]"
-            >
-              Restore workspace
-            </button>
-            <button
-              type="button"
-              onClick={openCreate}
-              className="rounded-pill bg-accent text-accent-ink px-4 py-1.5 text-xs font-bold hover:brightness-105 min-h-[36px]"
-            >
-              + New project
-            </button>
-          </div>
+    <AppShell
+      title="Projects"
+      subtitle="Organize meetings, share folders by access code, and dispatch Vinxa AI Notetaker"
+      headerActions={
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setBotModalOpen(true)}
+            className="rounded-pill border border-accent/40 bg-mint px-3.5 py-1.5 text-xs font-semibold text-accent-deep hover:bg-accent/15 min-h-[36px]"
+          >
+            Send Vinxa Bot to Meet
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setJoinOpen((v) => !v);
+              setRestoreOpen(false);
+            }}
+            className="rounded-pill border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface-2 min-h-[36px]"
+          >
+            Join with code
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRestoreOpen((v) => !v);
+              setJoinOpen(false);
+            }}
+            className="rounded-pill border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface-2 min-h-[36px]"
+          >
+            Restore workspace
+          </button>
+          <button
+            type="button"
+            onClick={openCreate}
+            className="rounded-pill bg-accent text-accent-ink px-4 py-1.5 text-xs font-semibold shadow-soft hover:bg-accent-deep min-h-[36px]"
+          >
+            + New project
+          </button>
         </div>
-      </header>
-
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="space-y-1">
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-ink">
-              Projects
-            </h1>
-            <p className="text-sm text-muted">
-              Group related meetings, shift recordings between folders, and ask across an entire project.
-            </p>
+      }
+    >
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-7 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="grid grid-cols-3 gap-3">
+            <div className="rounded-card border border-line bg-surface px-4 py-2.5 shadow-soft">
+              <p className="text-[11px] text-muted font-medium">Folders</p>
+              <p className="text-lg font-bold text-ink tabular-nums">{projects.length}</p>
+            </div>
+            <div className="rounded-card border border-line bg-surface px-4 py-2.5 shadow-soft">
+              <p className="text-[11px] text-muted font-medium">Unassigned</p>
+              <p className="text-lg font-bold text-ink tabular-nums">{unassigned.meetingCount}</p>
+            </div>
+            <div className="rounded-card border border-line bg-surface px-4 py-2.5 shadow-soft">
+              <p className="text-[11px] text-muted font-medium">Active Bots</p>
+              <p className="text-lg font-bold text-accent tabular-nums">
+                {bots.filter((b) => b.status === 'joining' || b.status === 'waiting_admission' || b.status === 'joined' || b.status === 'reconnecting').length}
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -194,19 +242,49 @@ export default function ProjectsHomePage() {
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Filter projects…"
               aria-label="Filter projects"
-              className="rounded-pill border border-line bg-surface-2 px-4 py-2 text-xs text-ink placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-accent min-w-[200px]"
+              className="rounded-pill border border-line bg-surface px-4 py-2 text-xs text-ink placeholder:text-muted-2 focus:outline-none focus:ring-2 focus:ring-accent min-w-[220px] shadow-soft"
             />
             <label className="inline-flex items-center gap-2 text-xs text-muted cursor-pointer">
               <input
                 type="checkbox"
                 checked={showArchived}
                 onChange={(e) => setShowArchived(e.target.checked)}
-                className="accent-[#2cc6d2]"
+                className="accent-[#4f46e5]"
               />
               <span>Show archived</span>
             </label>
           </div>
         </div>
+
+        {joinOpen && (
+          <form
+            onSubmit={(e) => void handleJoinByCode(e)}
+            className="rounded-card border border-accent/40 bg-surface p-5 space-y-3 max-w-lg"
+          >
+            <h2 className="text-sm font-bold text-ink">Join Shared Project</h2>
+            <p className="text-xs text-muted">
+              Enter the <span className="font-mono">WRP-XXXX-XXXX</span> access code shared by the project owner.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="text"
+                value={joinCode}
+                onChange={(e) => setJoinCode(e.target.value)}
+                placeholder="WRP-XXXX-XXXX"
+                aria-label="Project access code"
+                className="flex-1 min-w-[200px] font-mono uppercase text-xs rounded-input border border-line bg-surface-2 px-3 py-2 text-ink"
+              />
+              <button
+                type="submit"
+                disabled={!joinCode.trim()}
+                className="rounded-pill bg-accent text-accent-ink px-4 py-2 text-xs font-bold disabled:opacity-40"
+              >
+                Join project
+              </button>
+            </div>
+            {joinMsg && <p className="text-xs text-danger">{joinMsg}</p>}
+          </form>
+        )}
 
         {restoreOpen && (
           <form
@@ -245,6 +323,15 @@ export default function ProjectsHomePage() {
             </button>
           </div>
         )}
+
+        <BotSessionBanner
+          bots={bots}
+          onBotUpdated={(updated) =>
+            setBots((prev) => prev.map((b) => (b.id === updated.id ? updated : b)))
+          }
+          onSessionCompleted={() => void load()}
+          onRetry={() => setBotModalOpen(true)}
+        />
 
         {/* Pinned Unassigned Card */}
         <section className="rounded-card border border-line-soft bg-surface-2/60 p-5 flex flex-wrap items-center justify-between gap-4">
@@ -310,7 +397,7 @@ export default function ProjectsHomePage() {
             ))}
           </div>
         )}
-      </main>
+      </div>
 
       {/* Create / Rename Dialog */}
       {formMode && (
@@ -462,6 +549,15 @@ export default function ProjectsHomePage() {
           </div>
         </div>
       )}
-    </div>
+      <SendBotModal
+        open={botModalOpen}
+        projects={projects}
+        onClose={() => setBotModalOpen(false)}
+        onStarted={(bot) => {
+          setBots((prev) => [bot, ...prev.filter((b) => b.id !== bot.id)]);
+          void load();
+        }}
+      />
+    </AppShell>
   );
 }

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { resolveSpeaker, SpeakerId, SpeakerRecord } from '@wrapup/shared';
 import { db } from '../index.js';
-import { actionItems, meetings, notes, projects, Project, speakers } from '../schema.js';
+import { actionItems, meetings, notes, projectMembers, projects, Project, speakers } from '../schema.js';
 
 export class ProjectConflictError extends Error {
   readonly code = 'PROJECT_NAME_TAKEN';
@@ -16,6 +16,8 @@ export interface ProjectListItem {
   name: string;
   description: string | null;
   colorIndex: number;
+  role: 'owner' | 'member';
+  accessCode: string | null;
   createdAt: Date;
   updatedAt: Date;
   archivedAt: Date | null;
@@ -31,12 +33,18 @@ export interface ProjectMeetingListItem {
   endedAt: Date | null;
   durationMinutes: number;
   status: string;
+  source: 'browser' | 'bot';
   speakers: string[];
   trustSummary: { verifiedCount: number; totalCount: number };
   shareStatus: 'active' | 'expired' | 'revoked' | 'none';
   shareToken: string | null;
   decisionsCount: number;
   actionsCount: number;
+}
+
+function generateAccessCode(): string {
+  const hex = crypto.randomBytes(4).toString('hex').toUpperCase();
+  return `WRP-${hex.slice(0, 4)}-${hex.slice(4, 8)}`;
 }
 
 function isUniqueViolation(err: unknown): boolean {
@@ -60,6 +68,8 @@ export async function listProjectsForOwner(
       p.name,
       p.description,
       p.color_index AS "colorIndex",
+      p.access_code AS "accessCode",
+      CASE WHEN p.owner_token_hash = ${ownerTokenHash} THEN 'owner' ELSE 'member' END AS "role",
       p.created_at AS "createdAt",
       p.updated_at AS "updatedAt",
       p.archived_at AS "archivedAt",
@@ -69,10 +79,15 @@ export async function listProjectsForOwner(
     FROM projects p
     LEFT JOIN meetings m
       ON m.project_id = p.id
-      AND m.owner_token_hash = ${ownerTokenHash}
     LEFT JOIN action_items ai
       ON ai.meeting_id = m.id
-    WHERE p.owner_token_hash = ${ownerTokenHash}
+    WHERE (
+      p.owner_token_hash = ${ownerTokenHash}
+      OR EXISTS (
+        SELECT 1 FROM project_members pm
+        WHERE pm.project_id = p.id AND pm.member_token_hash = ${ownerTokenHash}
+      )
+    )
       AND ${archivedClause}
     GROUP BY p.id
     ORDER BY p.updated_at DESC, p.created_at DESC
@@ -98,6 +113,8 @@ export async function listProjectsForOwner(
       name: String(r.name),
       description: r.description != null ? String(r.description) : null,
       colorIndex: Number(r.colorIndex ?? 0),
+      role: r.role === 'owner' ? 'owner' : 'member',
+      accessCode: r.role === 'owner' && r.accessCode ? String(r.accessCode) : null,
       createdAt: new Date(String(r.createdAt)),
       updatedAt: new Date(String(r.updatedAt)),
       archivedAt: r.archivedAt ? new Date(String(r.archivedAt)) : null,
@@ -125,6 +142,89 @@ export async function getProjectByIdForOwner(
   return row ?? null;
 }
 
+export async function getProjectAccessRole(
+  projectId: string,
+  callerHash: string
+): Promise<{ project: Project; role: 'owner' | 'member' } | null> {
+  const [proj] = await db
+    .select()
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  if (!proj) return null;
+
+  if (proj.ownerTokenHash === callerHash) {
+    return { project: proj, role: 'owner' };
+  }
+
+  const [mem] = await db
+    .select()
+    .from(projectMembers)
+    .where(
+      and(
+        eq(projectMembers.projectId, projectId),
+        eq(projectMembers.memberTokenHash, callerHash)
+      )
+    )
+    .limit(1);
+
+  return mem ? { project: proj, role: 'member' } : null;
+}
+
+export async function joinProjectByCode(
+  rawCode: string,
+  memberTokenHash: string
+): Promise<{ project: Project; role: 'owner' | 'member' } | null> {
+  const normalized = rawCode.trim().toUpperCase().replace(/[\s-]+/g, '');
+  if (!normalized) return null;
+
+  const rows = await db.execute(sql`
+    SELECT * FROM projects
+    WHERE replace(upper(access_code), '-', '') = ${normalized}
+      AND archived_at IS NULL
+    LIMIT 1
+  `);
+  const proj = (rows as unknown as Array<Record<string, unknown>>)[0];
+  if (!proj) return null;
+
+  const projectId = String(proj.id);
+  const fullProj = await db
+    .select()
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  const p = fullProj[0];
+  if (!p) return null;
+
+  if (p.ownerTokenHash === memberTokenHash) {
+    return { project: p, role: 'owner' };
+  }
+
+  await db
+    .insert(projectMembers)
+    .values({
+      projectId: p.id,
+      memberTokenHash,
+      role: 'member'
+    })
+    .onConflictDoNothing();
+
+  return { project: p, role: 'member' };
+}
+
+export async function regenerateProjectAccessCode(
+  projectId: string,
+  ownerTokenHash: string
+): Promise<string | null> {
+  const nextCode = generateAccessCode();
+  const [updated] = await db
+    .update(projects)
+    .set({ accessCode: nextCode, updatedAt: new Date() })
+    .where(and(eq(projects.id, projectId), eq(projects.ownerTokenHash, ownerTokenHash)))
+    .returning();
+  return updated?.accessCode ?? null;
+}
+
 export async function createProject(params: {
   ownerTokenHash: string;
   name: string;
@@ -138,7 +238,8 @@ export async function createProject(params: {
         ownerTokenHash: params.ownerTokenHash,
         name: params.name.trim(),
         description: params.description?.trim() || null,
-        colorIndex: params.colorIndex ?? 0
+        colorIndex: params.colorIndex ?? 0,
+        accessCode: generateAccessCode()
       })
       .returning();
     return created;
@@ -299,7 +400,7 @@ export async function listProjectMeetings(params: {
 
   const whereProject =
     params.projectId === 'unassigned'
-      ? sql`m.project_id IS NULL`
+      ? sql`m.owner_token_hash = ${params.ownerTokenHash} AND m.project_id IS NULL`
       : sql`m.project_id = ${params.projectId}::uuid`;
 
   const searchClause = params.q?.trim()
@@ -316,8 +417,7 @@ export async function listProjectMeetings(params: {
   const countRows = await db.execute(sql`
     SELECT COUNT(*)::int AS total
     FROM meetings m
-    WHERE m.owner_token_hash = ${params.ownerTokenHash}
-      AND ${whereProject}
+    WHERE ${whereProject}
       ${searchClause}
   `);
   const total = Number((countRows as unknown as Array<Record<string, unknown>>)[0]?.total ?? 0);
@@ -329,13 +429,13 @@ export async function listProjectMeetings(params: {
       m.started_at AS "startedAt",
       m.ended_at AS "endedAt",
       m.status,
+      m.source,
       m.share_token AS "shareToken",
       m.share_expires_at AS "shareExpiresAt",
       n.json AS "notesJson"
     FROM meetings m
     LEFT JOIN notes n ON n.meeting_id = m.id
-    WHERE m.owner_token_hash = ${params.ownerTokenHash}
-      AND ${whereProject}
+    WHERE ${whereProject}
       ${searchClause}
     ORDER BY ${orderClause}
     LIMIT ${limit}
@@ -409,6 +509,7 @@ export async function listProjectMeetings(params: {
       endedAt,
       durationMinutes,
       status: String(r.status ?? 'recording'),
+      source: r.source === 'bot' ? 'bot' : 'browser',
       speakers: canonicalNames,
       trustSummary: { verifiedCount, totalCount },
       shareStatus,

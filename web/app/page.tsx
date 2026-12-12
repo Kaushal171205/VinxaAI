@@ -3,10 +3,11 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { AppShell } from '@/components/layout/AppShell';
 import { Card, Eyebrow, Tag } from '@/src/ui';
 import { SetupCard } from '@/components/recording/SetupCard';
 import { PreflightModal } from '@/components/recording/PreflightModal';
-import { createProjectApi, fetchProjects } from '@/lib/projects/api';
+import { createProjectApi, fetchProjects, ProjectSummary } from '@/lib/projects/api';
 
 const SETUP_PREFILL_KEY = 'wrapup_setup_prefill';
 
@@ -16,7 +17,7 @@ export default function HomePage() {
   const [userName, setUserName] = useState('Ravi');
   const [language, setLanguage] = useState('multi');
   const [roster, setRoster] = useState<string[]>(['Priya', 'Arjun', 'Meera']);
-  const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
   const [isPreflightOpen, setIsPreflightOpen] = useState(false);
   const [isUnsupportedBrowser, setIsUnsupportedBrowser] = useState(false);
@@ -28,7 +29,7 @@ export default function HomePage() {
       'AudioWorkletNode' in window;
     setIsUnsupportedBrowser(!supported);
     fetchProjects(false)
-      .then((res) => setProjects(res.projects.map((p) => ({ id: p.id, name: p.name }))))
+      .then((res) => setProjects(res.projects))
       .catch(() => {});
   }, []);
 
@@ -48,68 +49,73 @@ export default function HomePage() {
     router.push('/record');
   };
 
+  const totalMeetings = projects.reduce((acc, p) => acc + p.meetingCount, 0);
+  const openActions = projects.reduce((acc, p) => acc + p.openActionItemCount, 0);
+
   return (
-    <div className="min-h-screen bg-stage text-ink flex flex-col">
-      {/* White Top Nav */}
-      <header className="bg-paper text-paper-ink border-b border-paper-line">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <Link href="/" className="inline-flex items-center gap-2.5 font-extrabold text-lg tracking-tight">
-            <span aria-hidden="true" className="w-7 h-7 rounded-lg bg-accent inline-block" />
-            <span>WrapUp</span>
+    <AppShell
+      title="Home"
+      subtitle="Zero-install browser recording & AI meeting intelligence"
+      headerActions={
+        <>
+          <Link
+            href="/projects"
+            className="rounded-pill border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface-2 min-h-[36px] inline-flex items-center"
+          >
+            Send Bot to Meet
           </Link>
-
-          <nav aria-label="Primary" className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-            <Link href="/" className="rounded-pill bg-mint text-accent-deep px-3.5 py-1.5">
-              Home
-            </Link>
-            <a href="#how-it-works" className="rounded-pill bg-mint/60 hover:bg-mint text-accent-deep px-3.5 py-1.5">
-              How it works
-            </a>
-            <Link href="/projects" className="rounded-pill bg-mint/60 hover:bg-mint text-accent-deep px-3.5 py-1.5">
-              Projects
-            </Link>
-            <Link href="/ask" className="rounded-pill bg-mint/60 hover:bg-mint text-accent-deep px-3.5 py-1.5">
-              Past meetings
-            </Link>
-            <Link href="/ask" className="rounded-pill bg-mint/60 hover:bg-mint text-accent-deep px-3.5 py-1.5">
-              Ask a meeting
-            </Link>
-            <span
-              title="Settings coming soon"
-              className="rounded-pill bg-mint/30 text-paper-muted px-3.5 py-1.5 cursor-default"
-            >
-              Settings
-            </span>
-          </nav>
-        </div>
-      </header>
-
+          <Link
+            href="/ask"
+            className="rounded-pill bg-mint text-accent-deep px-3.5 py-1.5 text-xs font-semibold hover:bg-accent/15 min-h-[36px] inline-flex items-center"
+          >
+            Ask Meetings
+          </Link>
+        </>
+      }
+    >
       {isUnsupportedBrowser && (
         <div
           role="alert"
-          className="bg-danger/20 border-b border-danger/40 px-4 py-2.5 text-center text-xs sm:text-sm text-ink"
+          className="bg-danger-bg border-b border-danger/30 px-4 py-2.5 text-center text-xs sm:text-sm text-danger font-medium"
         >
-          Your browser is missing tab-audio capture (`getDisplayMedia` / `AudioWorklet`). Please open WrapUp in desktop Chrome or Edge.
+          Your browser is missing tab-audio capture (<code>getDisplayMedia</code> / <code>AudioWorklet</code>). Please open WrapUp in desktop Chrome or Edge.
         </div>
       )}
 
-      {/* Dark Hero: Two Columns */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-10 sm:py-14 space-y-14">
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-          <div className="lg:col-span-6 space-y-6">
-            <Eyebrow>No bot · No install · No account</Eyebrow>
-            <h1 className="text-4xl sm:text-[60px] leading-[1.06] font-extrabold tracking-[-0.03em] text-ink">
-              Notes ready before your next meeting starts
-            </h1>
-            <p className="text-base sm:text-lg text-muted leading-relaxed max-w-xl">
-              Open a link, hit record and share your Meet or Teams tab. WrapUp streams a live
-              transcript with speaker names, then hands you the summary, decisions and action items
-              the moment you stop.
-            </p>
-            <div className="flex flex-wrap gap-2.5">
-              <Tag variant="outline">Live transcript under 2s</Tag>
+      <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-10">
+        {/* Hero + Quick Start Recording */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          <div className="lg:col-span-6 space-y-6 pt-2">
+            <div className="space-y-3">
+              <Eyebrow>WrapUp · Meeting Intelligence</Eyebrow>
+              <h1 className="text-3xl sm:text-[42px] leading-[1.1] font-extrabold tracking-[-0.025em] text-ink">
+                Notes ready before your next meeting starts
+              </h1>
+              <p className="text-sm sm:text-base text-muted leading-relaxed max-w-xl">
+                Record any Meet or Teams tab in-browser—or send <span className="font-semibold text-ink">Vinxa AI Notetaker</span>—to stream live diarized transcripts and generate structured summaries, MOMs, decisions, and action items.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Tag variant="subtle">Live transcript under 1s</Tag>
               <Tag variant="outline">Evidence-linked notes</Tag>
               <Tag variant="outline">Hinglish ready</Tag>
+            </div>
+
+            {/* Clean Metric Strip */}
+            <div className="grid grid-cols-3 gap-3 pt-1">
+              <div className="rounded-card border border-line bg-surface p-3.5 shadow-soft">
+                <p className="text-[11px] font-medium text-muted">Projects</p>
+                <p className="text-xl font-bold text-ink mt-0.5 tabular-nums">{projects.length}</p>
+              </div>
+              <div className="rounded-card border border-line bg-surface p-3.5 shadow-soft">
+                <p className="text-[11px] font-medium text-muted">Meetings</p>
+                <p className="text-xl font-bold text-ink mt-0.5 tabular-nums">{totalMeetings}</p>
+              </div>
+              <div className="rounded-card border border-line bg-surface p-3.5 shadow-soft">
+                <p className="text-[11px] font-medium text-muted">Open actions</p>
+                <p className="text-xl font-bold text-accent mt-0.5 tabular-nums">{openActions}</p>
+              </div>
             </div>
           </div>
 
@@ -123,12 +129,12 @@ export default function HomePage() {
               onChangeUserName={setUserName}
               onChangeLanguage={setLanguage}
               onChangeRoster={setRoster}
-              projects={projects}
+              projects={projects.map((p) => ({ id: p.id, name: p.name }))}
               selectedProjectId={selectedProjectId}
               onChangeProjectId={setSelectedProjectId}
               onQuickCreateProject={async (name) => {
                 const created = await createProjectApi({ name });
-                setProjects((prev) => [{ id: created.id, name: created.name }, ...prev]);
+                setProjects((prev) => [created, ...prev]);
                 setSelectedProjectId(created.id);
               }}
               onStartRecording={handleStart}
@@ -137,54 +143,86 @@ export default function HomePage() {
           </div>
         </section>
 
+        {/* Recent Projects Quick Jump */}
+        {projects.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-ink">Recent Projects</h2>
+              <Link href="/projects" className="text-xs font-semibold text-accent hover:underline">
+                View all projects →
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {projects.slice(0, 4).map((p) => (
+                <Link
+                  key={p.id}
+                  href={`/projects/${p.id}`}
+                  className="rounded-card border border-line bg-surface p-4 hover:border-accent/40 hover:shadow-card transition-all space-y-1.5"
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: `var(--spk-${(p.colorIndex % 8) + 1}-dot)` }}
+                    />
+                    <span className="text-sm font-semibold text-ink truncate">{p.name}</span>
+                  </div>
+                  <p className="text-xs text-muted">
+                    {p.meetingCount} {p.meetingCount === 1 ? 'meeting' : 'meetings'}
+                  </p>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Three Steps, One Tab */}
-        <section id="how-it-works" className="space-y-5">
+        <section id="how-it-works" className="space-y-4">
           <Eyebrow>Three steps, one tab</Eyebrow>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {[
               {
                 num: '01',
                 step: 'Step 01',
-                title: 'Join your call',
-                desc: 'Keep Google Meet or Teams open in its own tab.'
+                title: 'Join or send bot',
+                desc: 'Keep Google Meet open in a tab or dispatch Vinxa AI Notetaker straight from Projects.'
               },
               {
                 num: '02',
                 step: 'Step 02',
-                title: 'Share the tab with audio',
-                desc: 'Pick the meeting tab and tick “Share tab audio”. Your mic is captured separately.'
+                title: 'Capture live diarized audio',
+                desc: 'Stream speaker-labeled transcripts with live PiP captions and instant speaker naming.'
               },
               {
                 num: '03',
                 step: 'Step 03',
-                title: 'Stop and share',
-                desc: 'Get notes in seconds and send a read-only link before your next call.'
+                title: 'Review & share notes',
+                desc: 'Get Summary, Agenda, MOM, Decisions, Action Points, and shareable read-only links.'
               }
             ].map((item) => (
-              <Card key={item.num} className="relative overflow-hidden p-6 min-h-[140px]">
+              <Card key={item.num} className="relative overflow-hidden p-5">
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none select-none absolute -bottom-5 right-3 text-[96px] leading-none font-extrabold text-accent/15"
+                  className="pointer-events-none select-none absolute -bottom-4 right-3 text-[76px] leading-none font-extrabold text-accent/10"
                 >
                   {item.num}
                 </span>
                 <div className="relative space-y-1.5">
                   <Eyebrow>{item.step}</Eyebrow>
-                  <h2 className="text-lg font-bold text-ink">{item.title}</h2>
-                  <p className="text-sm text-muted leading-relaxed">{item.desc}</p>
+                  <h3 className="text-base font-bold text-ink">{item.title}</h3>
+                  <p className="text-xs sm:text-sm text-muted leading-relaxed">{item.desc}</p>
                 </div>
               </Card>
             ))}
           </div>
-          <p className="text-xs text-muted">Works on desktop Chrome and Edge.</p>
         </section>
-      </main>
+      </div>
 
       <PreflightModal
         isOpen={isPreflightOpen}
         onProceed={handleStart}
         onClose={() => setIsPreflightOpen(false)}
       />
-    </div>
+    </AppShell>
   );
 }

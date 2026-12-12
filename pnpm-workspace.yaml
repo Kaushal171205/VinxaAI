@@ -2,6 +2,7 @@ packages:
   - 'web'
   - 'gateway'
   - 'shared'
+  - 'bot-service'
 
 allowBuilds:
   esbuild: true

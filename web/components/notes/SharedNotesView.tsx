@@ -207,10 +207,11 @@ export function SharedNotesView({
 
   const navItems = [
     { id: 'summary', label: 'Summary' },
+    { id: 'agenda', label: 'Agenda', count: notes?.agenda?.length ?? 0 },
+    { id: 'mom', label: 'MOM', count: notes?.minutesOfMeeting?.length ?? 0 },
     { id: 'decisions', label: 'Decisions', count: notes?.decisions.length ?? 0 },
-    { id: 'action-items', label: 'Action Items', count: notes?.actionItems.length ?? 0 },
-    { id: 'key-points', label: 'Key Points', count: notes?.keyPoints.length ?? 0 },
-    { id: 'open-questions', label: 'Open Questions', count: notes?.openQuestions.length ?? 0 },
+    { id: 'action-items', label: 'Action Points', count: notes?.actionItems.length ?? 0 },
+    { id: 'open-questions', label: 'Unresolved', count: notes?.openQuestions.length ?? 0 },
     { id: 'moments', label: 'Moments', count: moments.length },
     { id: 'transcript', label: 'Transcript', count: segments.length }
   ];
@@ -287,9 +288,43 @@ export function SharedNotesView({
             talkStats={talkStats}
           />
 
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <section id="agenda" className="scroll-mt-32 space-y-3">
+              <h2 className="text-lg font-bold text-ink">Agenda</h2>
+              {notes?.agenda && notes.agenda.length > 0 ? (
+                <ul className="rounded-card border border-line bg-surface p-5 list-disc list-inside space-y-2 text-sm text-ink">
+                  {notes.agenda.map((topic, i) => (
+                    <li key={i}>{topic}</li>
+                  ))}
+                </ul>
+              ) : (
+                <EmptyState icon="≡" message="No explicit agenda was stated." />
+              )}
+            </section>
+
+            <section id="mom" className="scroll-mt-32 space-y-3">
+              <h2 className="text-lg font-bold text-ink">Minutes of Meeting (MOM)</h2>
+              {notes?.minutesOfMeeting && notes.minutesOfMeeting.length > 0 ? (
+                <ul className="rounded-card border border-line bg-surface p-5 list-disc list-inside space-y-2 text-sm text-ink">
+                  {notes.minutesOfMeeting.map((point, i) => (
+                    <li key={i}>{point}</li>
+                  ))}
+                </ul>
+              ) : notes && notes.keyPoints.length > 0 ? (
+                <ul className="rounded-card border border-line bg-surface p-5 list-disc list-inside space-y-2 text-sm text-ink">
+                  {notes.keyPoints.map((kp, i) => (
+                    <li key={i}>{kp}</li>
+                  ))}
+                </ul>
+              ) : (
+                <EmptyState icon="•" message="No detailed discussion points recorded." />
+              )}
+            </section>
+          </div>
+
           <section id="decisions" className="scroll-mt-32 space-y-3">
             <h2 className="text-lg font-bold text-ink">
-              Decisions <span className="font-mono text-sm text-muted">({notes?.decisions.length ?? 0})</span>
+              Key Decisions &amp; Results <span className="font-mono text-sm text-muted">({notes?.decisions.length ?? 0})</span>
             </h2>
             {notes && notes.decisions.length > 0 ? (
               <div className="space-y-3">
@@ -314,7 +349,7 @@ export function SharedNotesView({
 
           <section id="action-items" className="scroll-mt-32 space-y-3">
             <h2 className="text-lg font-bold text-ink">
-              Action Items <span className="font-mono text-sm text-muted">({notes?.actionItems.length ?? 0})</span>
+              Action Points <span className="font-mono text-sm text-muted">({notes?.actionItems.length ?? 0})</span>
             </h2>
             {notes && notes.actionItems.length > 0 ? (
               <div className="space-y-3">
@@ -371,7 +406,7 @@ export function SharedNotesView({
             </section>
 
             <section id="open-questions" className="scroll-mt-32 space-y-3">
-              <h2 className="text-lg font-bold text-ink">Open Questions</h2>
+              <h2 className="text-lg font-bold text-ink">Unresolved Issues</h2>
               {notes && notes.openQuestions.length > 0 ? (
                 <ul className="rounded-card border border-line bg-surface p-5 list-disc list-inside space-y-2 text-sm text-ink">
                   {notes.openQuestions.map((q, i) => (
@@ -379,7 +414,7 @@ export function SharedNotesView({
                   ))}
                 </ul>
               ) : (
-                <EmptyState icon="?" message="No open questions." />
+                <EmptyState icon="?" message="No unresolved issues." />
               )}
             </section>
           </div>

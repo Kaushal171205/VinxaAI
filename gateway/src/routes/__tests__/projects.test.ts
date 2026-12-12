@@ -296,4 +296,95 @@ describe('P1: Projects Data + API + Owner Isolation', () => {
     }
     assert.equal(hit429, true);
   });
+
+  it('Project access codes: join via code grants read & Ask access while blocking owner mutations, and rotation invalidates old code', async () => {
+    const pShareRes = await app.inject({
+      method: 'POST',
+      url: '/projects',
+      headers: { 'x-owner-token': ownerA },
+      payload: { name: 'Shared Engineering Folder' }
+    });
+    assert.equal(pShareRes.statusCode, 201);
+    const pShare = pShareRes.json();
+    createdProjectIds.push(pShare.id);
+    assert.match(String(pShare.accessCode), /^WRP-[A-F0-9]{8}$|^WRP-[A-F0-9]{4}-[A-F0-9]{4}$/);
+
+    const mShared = await app.inject({
+      method: 'POST',
+      url: '/meetings',
+      headers: { 'x-owner-token': ownerA },
+      payload: { title: 'Shared Architecture Call', projectId: pShare.id }
+    });
+    const mSharedId = mShared.json().meetingId;
+    createdMeetingIds.push(mSharedId);
+
+    // Invalid code -> 404
+    const badJoin = await app.inject({
+      method: 'POST',
+      url: '/projects/join',
+      headers: { 'x-owner-token': ownerB },
+      payload: { code: 'WRP-0000-0000' }
+    });
+    assert.equal(badJoin.statusCode, 404);
+
+    // Owner B joins via valid code
+    const goodJoin = await app.inject({
+      method: 'POST',
+      url: '/projects/join',
+      headers: { 'x-owner-token': ownerB },
+      payload: { code: pShare.accessCode }
+    });
+    assert.equal(goodJoin.statusCode, 200);
+    assert.equal(goodJoin.json().role, 'member');
+
+    // Member can view project, meetings list, and meeting notes
+    const memProj = await app.inject({
+      method: 'GET',
+      url: `/projects/${pShare.id}`,
+      headers: { 'x-owner-token': ownerB }
+    });
+    assert.equal(memProj.statusCode, 200);
+    assert.equal(memProj.json().role, 'member');
+    assert.equal(memProj.json().accessCode, null);
+
+    const memMeetings = await app.inject({
+      method: 'GET',
+      url: `/projects/${pShare.id}/meetings`,
+      headers: { 'x-owner-token': ownerB }
+    });
+    assert.equal(memMeetings.statusCode, 200);
+    assert.equal(memMeetings.json().items.length, 1);
+
+    const memDone = await app.inject({
+      method: 'GET',
+      url: `/meetings/${mSharedId}/done`,
+      headers: { 'x-owner-token': ownerB }
+    });
+    assert.equal(memDone.statusCode, 200);
+    assert.equal(memDone.json().meeting.role, 'member');
+
+    // Member CANNOT mutate or delete owner's project
+    const memDel = await app.inject({
+      method: 'DELETE',
+      url: `/projects/${pShare.id}`,
+      headers: { 'x-owner-token': ownerB }
+    });
+    assert.equal(memDel.statusCode, 404);
+
+    // Owner rotates access code -> old code stops working
+    const rotRes = await app.inject({
+      method: 'POST',
+      url: `/projects/${pShare.id}/access-code/regenerate`,
+      headers: { 'x-owner-token': ownerA }
+    });
+    assert.equal(rotRes.statusCode, 200);
+    assert.notEqual(rotRes.json().accessCode, pShare.accessCode);
+
+    const oldCodeJoin = await app.inject({
+      method: 'POST',
+      url: '/projects/join',
+      payload: { code: pShare.accessCode }
+    });
+    assert.equal(oldCodeJoin.statusCode, 404);
+  });
 });

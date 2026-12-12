@@ -7,6 +7,8 @@ export interface ProjectSummary {
   name: string;
   description: string | null;
   colorIndex: number;
+  role?: 'owner' | 'member';
+  accessCode?: string | null;
   createdAt: string;
   updatedAt: string;
   archivedAt: string | null;
@@ -28,6 +30,7 @@ export interface ProjectMeetingItem {
   endedAt: string | null;
   durationMinutes: number;
   status: string;
+  source?: 'browser' | 'bot';
   speakers: string[];
   trustSummary: { verifiedCount: number; totalCount: number };
   shareStatus: 'active' | 'expired' | 'revoked' | 'none';
@@ -156,4 +159,85 @@ export function restoreWorkspaceKeyApi(key: string) {
     method: 'POST',
     body: JSON.stringify({ key })
   });
+}
+
+export function joinProjectByCodeApi(code: string) {
+  return apiFetch<{
+    joined: boolean;
+    role: 'owner' | 'member';
+    project: { id: string; name: string; description: string | null; colorIndex: number };
+  }>('/projects/join', {
+    method: 'POST',
+    body: JSON.stringify({ code })
+  });
+}
+
+export function regenerateAccessCodeApi(projectId: string) {
+  return apiFetch<{ accessCode: string }>(
+    `/projects/${encodeURIComponent(projectId)}/access-code/regenerate`,
+    { method: 'POST' }
+  );
+}
+
+export interface BotSessionView {
+  id: string;
+  meetingId: string;
+  meetUrl: string;
+  botName: string;
+  status: 'joining' | 'waiting_admission' | 'joined' | 'reconnecting' | 'ended' | 'failed';
+  audioConfirmed: boolean;
+  errorCode: string | null;
+  errorMessage: string | null;
+  participantsMeta: Array<{ name: string; role?: string }>;
+  joinedAt: string | null;
+  endedAt: string | null;
+  createdAt: string;
+}
+
+export function joinBotApi(body: {
+  meetUrl: string;
+  title?: string;
+  projectId?: string | null;
+}) {
+  return apiFetch<{ bot: BotSessionView; meetingId: string; deduplicated: boolean }>(
+    '/bots/join',
+    {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }
+  );
+}
+
+export function fetchBotsApi(projectId?: string) {
+  return apiFetch<{ bots: BotSessionView[] }>(
+    `/bots${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`
+  );
+}
+
+export function fetchBotStatusApi(botId: string) {
+  return apiFetch<BotSessionView>(`/bots/${encodeURIComponent(botId)}`);
+}
+
+export interface BotTranscriptSegment {
+  id: string;
+  speaker: string;
+  speakerId: string;
+  channel: 'mic' | 'tab';
+  startMs: number;
+  endMs: number | null;
+  text: string;
+  isFinal?: boolean;
+}
+
+export function fetchBotTranscriptApi(botId: string) {
+  return apiFetch<{ bot: BotSessionView; segments: BotTranscriptSegment[]; streamToken?: string }>(
+    `/bots/${encodeURIComponent(botId)}/transcript`
+  );
+}
+
+export function leaveBotApi(botId: string) {
+  return apiFetch<{ left: boolean; bot: BotSessionView | null }>(
+    `/bots/${encodeURIComponent(botId)}/leave`,
+    { method: 'POST' }
+  );
 }

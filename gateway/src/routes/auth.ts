@@ -19,10 +19,12 @@ export function hashOwnerToken(token: string): string {
 }
 
 export function setOwnerCookie(reply: FastifyReply, token: string): void {
-  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  const isProd = process.env.NODE_ENV === 'production';
+  const sameSite = isProd ? 'None' : 'Lax';
+  const secure = isProd ? '; Secure' : '';
   reply.header(
     'Set-Cookie',
-    `wrapup_owner_token=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${secure}`
+    `wrapup_owner_token=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=31536000${secure}`
   );
 }
 

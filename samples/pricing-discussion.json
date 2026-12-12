@@ -1,0 +1,30 @@
+{
+  "title": "Q4 Pricing Tier Discussion",
+  "meetingDate": "2026-12-01T10:00:00.000Z",
+  "speakers": [
+    { "id": "mic:0", "displayName": "Maya", "isOwner": true },
+    { "id": "tab:0", "displayName": "Devon", "isOwner": false },
+    { "id": "tab:1", "displayName": "Priya", "isOwner": false }
+  ],
+  "segments": [
+    { "speakerId": "mic:0", "startMs": 2000, "endMs": 8000, "text": "Thanks everyone for joining. Today we need to finalize our Pro tier pricing before the December launch." },
+    { "speakerId": "tab:0", "startMs": 10000, "endMs": 18000, "text": "Looking at our competitors, twenty nine dollars per seat feels too high for small teams, maybe nineteen or twenty four?" },
+    { "speakerId": "tab:1", "startMs": 20000, "endMs": 27000, "text": "At nineteen dollars our gross margin is still eighty two percent. Should we also cap AI minutes on the free plan?" },
+    { "speakerId": "mic:0", "startMs": 29000, "endMs": 36000, "text": "Agreed, let's set the Pro tier at nineteen dollars per seat per month for launch." },
+    { "speakerId": "tab:0", "startMs": 38000, "endMs": 44000, "text": "Sounds good, nineteen dollars per seat is locked in." },
+    { "speakerId": "tab:1", "startMs": 47000, "endMs": 54000, "text": "I'll update the Stripe pricing table and billing webhook tests by Friday." },
+    { "speakerId": "mic:0", "startMs": 56000, "endMs": 63000, "text": "Devon, can you send the updated pricing copy to marketing tomorrow?" },
+    { "speakerId": "tab:0", "startMs": 65000, "endMs": 70000, "text": "Yes, I will send the pricing copy to marketing tomorrow morning." },
+    { "speakerId": "tab:1", "startMs": 73000, "endMs": 80000, "text": "Someone should also check whether annual discounts need legal review, though we haven't decided on annual rates yet." }
+  ],
+  "expected": {
+    "decisions": [
+      { "text": "Set Pro tier pricing at $19 per seat per month for launch", "atMs": 29000, "quote": "Agreed, let's set the Pro tier at nineteen dollars per seat per month for launch." }
+    ],
+    "actionItems": [
+      { "task": "Update the Stripe pricing table and billing webhook tests", "owner": "Priya", "due": "2026-12-04", "atMs": 47000, "quote": "I'll update the Stripe pricing table and billing webhook tests by Friday." },
+      { "task": "Send the updated pricing copy to marketing", "owner": "Devon", "due": "2026-12-02", "atMs": 65000, "quote": "Yes, I will send the pricing copy to marketing tomorrow morning." },
+      { "task": "Check whether annual discounts need legal review", "owner": null, "due": null, "atMs": 73000, "quote": "Someone should also check whether annual discounts need legal review" }
+    ]
+  }
+}

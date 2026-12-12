@@ -7,19 +7,35 @@ import { registerSpeakerRoutes } from './routes/speakers.js';
 import { registerPublicRoutes } from './routes/public.js';
 import { registerAskRoutes } from './routes/ask.js';
 import { registerProjectRoutes } from './routes/projects.js';
+import { registerBotRoutes } from './routes/bots.js';
 import { registerStreamHandler } from './ws/streamHandler.js';
+import { sweepStaleBotSessions } from './db/repos/bots.js';
+import { client as dbClient } from './db/index.js';
 
 const server = Fastify({
+  trustProxy: true,
   logger: {
     level: process.env.NODE_ENV === 'production' ? 'info' : 'debug'
   }
 });
 
+function buildCorsOriginOption(): boolean | string[] {
+  const raw = config.CORS_ORIGIN.trim();
+  if (!raw) {
+    return process.env.NODE_ENV === 'production' ? false : true;
+  }
+  if (raw === '*') return true;
+  return raw
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
 async function main() {
   try {
     // Register CORS to allow browser requests from Next.js web client
     await server.register(cors, {
-      origin: true,
+      origin: buildCorsOriginOption(),
       credentials: true,
       methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'x-owner-token', 'Authorization']
@@ -45,9 +61,21 @@ async function main() {
     await server.register(registerPublicRoutes);
     await server.register(registerAskRoutes);
     await server.register(registerProjectRoutes);
+    await server.register(registerBotRoutes);
 
     // Register WebSocket /stream endpoint
     await server.register(registerStreamHandler);
+
+    // Startup orphan sweep & 30s stale-bot watchdog
+    sweepStaleBotSessions({ startup: true }).catch((err) =>
+      server.log.warn(err, 'Startup bot orphan sweep failed')
+    );
+    const watchdogTimer = setInterval(() => {
+      sweepStaleBotSessions().catch(() => {});
+    }, 30_000);
+    server.addHook('onClose', async () => {
+      clearInterval(watchdogTimer);
+    });
 
     const address = await server.listen({
       port: config.GATEWAY_PORT,
@@ -66,6 +94,7 @@ for (const signal of signals) {
   process.on(signal, async () => {
     server.log.info(`Received ${signal}, shutting down gracefully...`);
     await server.close();
+    await dbClient.end({ timeout: 5 }).catch(() => {});
     process.exit(0);
   });
 }

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
+import { AppShell } from '@/components/layout/AppShell';
 import { useRouter } from 'next/navigation';
 import { Notes, SpeakerId } from '@wrapup/shared';
 import { beginPendingStop, publishStopStatus, StopResultPayload } from '@/lib/stream/pendingStop';
@@ -639,23 +640,28 @@ export default function RecordPage() {
 
       {/* STEP 1: Meeting Setup Screen */}
       {step === 'setup' && (
-        <main className="flex-1 bg-stage flex flex-col items-center justify-center p-6">
-          <div className="w-full max-w-lg">
-            <SetupCard
-              title={titleInput}
-              userName={userNameInput}
-              language={languageInput}
-              roster={rosterList}
-              onChangeTitle={setTitleInput}
-              onChangeUserName={setUserNameInput}
-              onChangeLanguage={setLanguageInput}
-              onChangeRoster={setRosterList}
-              onStartRecording={handleStartRecording}
-              onOpenPreflight={() => setIsPreflightOpen(true)}
-              errorMessage={errorMessage}
-            />
+        <AppShell
+          title="Record Studio"
+          subtitle="Configure your meeting details and start browser capture"
+        >
+          <div className="flex-1 flex flex-col items-center justify-center p-6 sm:py-12">
+            <div className="w-full max-w-lg">
+              <SetupCard
+                title={titleInput}
+                userName={userNameInput}
+                language={languageInput}
+                roster={rosterList}
+                onChangeTitle={setTitleInput}
+                onChangeUserName={setUserNameInput}
+                onChangeLanguage={setLanguageInput}
+                onChangeRoster={setRosterList}
+                onStartRecording={handleStartRecording}
+                onOpenPreflight={() => setIsPreflightOpen(true)}
+                errorMessage={errorMessage}
+              />
+            </div>
           </div>
-        </main>
+        </AppShell>
       )}
 
       {/* STEP 2: Live Recording View (Dark Stage + White Paper + 330px Sidebar) */}

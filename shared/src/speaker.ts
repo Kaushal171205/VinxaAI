@@ -17,7 +17,8 @@ export const SpeakerRecordSchema = z.object({
   firstSeenMs: z.number().int().nonnegative(),
   color: z.string(),
   displayName: z.string().nullable().default(null),
-  aliasOf: SpeakerIdSchema.nullable().default(null)
+  aliasOf: SpeakerIdSchema.nullable().default(null),
+  tentative: z.boolean().optional()
 });
 export type SpeakerRecord = z.infer<typeof SpeakerRecordSchema>;
 

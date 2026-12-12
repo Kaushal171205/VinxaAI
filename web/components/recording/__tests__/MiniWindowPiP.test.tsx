@@ -164,4 +164,46 @@ describe('U3: PiP / Mini Window Parity', () => {
       Symbol.for('react.memo')
     );
   });
+
+  it('CompactMiniContent renders synchronized Mic live / Mic muted button and compact NamePromptCard custom name trigger', () => {
+    const prompt = [
+      { speakerId: 'tab:0' as const, triggeringSegmentId: 'seg-1', quote: 'Hello team' }
+    ];
+    const htmlLive = renderToStaticMarkup(
+      <CompactMiniContent
+        recordingTimeMs={5000}
+        isMicMuted={false}
+        onToggleMicMute={() => {}}
+        lines={[makeLine('1', 'Speaker 1', 'Hello team', true, 1000)]}
+        speakers={speakers}
+        roster={['Priya']}
+        pendingPrompts={prompt}
+        onRenameSpeaker={() => {}}
+        onMergeSpeaker={() => {}}
+        onSkipPrompt={() => {}}
+        onHighlight={() => {}}
+        onStop={() => {}}
+      />
+    );
+    expect(htmlLive).toContain('Mic live');
+    expect(htmlLive).toContain('Other...');
+
+    const htmlMuted = renderToStaticMarkup(
+      <CompactMiniContent
+        recordingTimeMs={5000}
+        isMicMuted={true}
+        onToggleMicMute={() => {}}
+        lines={[makeLine('1', 'Speaker 1', 'Hello team', true, 1000)]}
+        speakers={speakers}
+        roster={[]}
+        pendingPrompts={[]}
+        onRenameSpeaker={() => {}}
+        onMergeSpeaker={() => {}}
+        onSkipPrompt={() => {}}
+        onHighlight={() => {}}
+        onStop={() => {}}
+      />
+    );
+    expect(htmlMuted).toContain('Mic muted');
+  });
 });

@@ -258,6 +258,32 @@ describe('Timeline & Speaker Correctness', () => {
     });
   });
 
+  describe('Duplicate finals', () => {
+    it('rejects a near-identical overlapping final instead of stacking a second line', () => {
+      const timeline = new Timeline({ userName: 'You' });
+      const first = timeline.addResult({
+        channel: 'tab',
+        text: 'We should ship the gateway tonight after the review.',
+        startMs: 1000,
+        endMs: 4000,
+        isFinal: true,
+        speakerId: 0
+      });
+      assert.equal(first.accepted, true);
+
+      const dup = timeline.addResult({
+        channel: 'tab',
+        text: 'We should ship the gateway tonight after the review.',
+        startMs: 1200,
+        endMs: 4100,
+        isFinal: true,
+        speakerId: 0
+      });
+      assert.equal(dup.accepted, false);
+      assert.equal(timeline.getFinalizedSegments().length, 1);
+    });
+  });
+
   describe('Two-Person Recorded Sample & timeline.txt Formatting', () => {
     it('produces correct alternating labels and formatted timeline.txt', () => {
       const timeline = new Timeline({ userName: 'You' });

@@ -18,6 +18,10 @@ export interface SttResult {
   confidence?: number;
   isUnstable?: boolean;
   words?: SttWord[];
+  /** Stable id so growing interims replace in place instead of stacking lines. */
+  utteranceId?: string;
+  /** Deepgram speech_final / utterance end — commit the buffered utterance. */
+  speechFinal?: boolean;
 }
 
 export interface SttSession {

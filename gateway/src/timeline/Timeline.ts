@@ -267,23 +267,64 @@ export class Timeline {
     };
 
     if (result.isFinal) {
-      // Clear any prior interim for this channel/ID
-      this.interimSegments.delete(id);
+      for (const [key, interim] of this.interimSegments) {
+        if (interim.channel === result.channel) {
+          this.interimSegments.delete(key);
+        }
+      }
 
-      // Merge mic and tab final segments sorted by startMs
+      const dupIdx = this.findDuplicateFinalIndex(segment);
+      if (dupIdx >= 0) {
+        const existing = this.finalizedSegments[dupIdx];
+        if (segment.text.trim().length > existing.text.trim().length) {
+          this.finalizedSegments[dupIdx] = { ...segment, id: existing.id };
+          return { accepted: true, segment: this.finalizedSegments[dupIdx] };
+        }
+        return { accepted: false, reason: 'duplicate_final', segment: existing };
+      }
+
       let insertIdx = this.finalizedSegments.length;
       while (insertIdx > 0 && this.finalizedSegments[insertIdx - 1].startMs > segment.startMs) {
         insertIdx--;
       }
       this.finalizedSegments.splice(insertIdx, 0, segment);
     } else {
-      this.interimSegments.set(id, segment);
+      this.interimSegments.set(`${result.channel}:${result.resolvedSpeakerId ?? result.speakerId ?? 'x'}`, segment);
     }
 
     return {
       accepted: true,
       segment
     };
+  }
+
+  private findDuplicateFinalIndex(incoming: TimelineSegment): number {
+    const incomingTokens = normalizeTokens(incoming.text);
+    if (incomingTokens.length < 3) return -1;
+
+    for (let i = this.finalizedSegments.length - 1; i >= 0; i--) {
+      const existing = this.finalizedSegments[i];
+      if (existing.channel !== incoming.channel) continue;
+      if (incoming.startMs - existing.endMs > 2500) break;
+      if (
+        !isTimeRangeOverlapping(
+          incoming.startMs,
+          incoming.endMs,
+          existing.startMs,
+          existing.endMs,
+          1500
+        )
+      ) {
+        continue;
+      }
+      const existingTokens = normalizeTokens(existing.text);
+      const overlap = Math.max(
+        computeTokenOverlap(incomingTokens, existingTokens),
+        computeTokenOverlap(existingTokens, incomingTokens)
+      );
+      if (overlap >= 0.8) return i;
+    }
+    return -1;
   }
 
   /**

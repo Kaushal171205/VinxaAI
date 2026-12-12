@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { SpeakerId, SpeakerRecord, resolveSpeaker } from '@wrapup/shared';
 import { ResolvedTranscriptLine } from '@/lib/store/useMeetingStore';
 import { getPaletteClass } from './TranscriptLine';
@@ -24,6 +24,8 @@ export function PreStopReviewModal({
   onMerge,
   onContinueWithoutNaming
 }: PreStopReviewModalProps) {
+  const [nameDrafts, setNameDrafts] = useState<Record<string, string>>({});
+
   if (!isOpen) return null;
 
   const unnamedSpeakers = Object.values(speakers).filter(
@@ -70,6 +72,7 @@ export function PreStopReviewModal({
               (l) => l.canonicalSpeakerId === spk.id && l.isFinal
             );
             const fallback = resolveSpeaker({ speakerId: spk.id }, speakers).displayName;
+            const draft = nameDrafts[spk.id] ?? '';
 
             return (
               <div
@@ -108,6 +111,37 @@ export function PreStopReviewModal({
                     &ldquo;{sampleLine.text}&rdquo;
                   </p>
                 )}
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = draft.trim();
+                    if (trimmed) {
+                      onRename(spk.id, trimmed);
+                      setNameDrafts((prev) => ({ ...prev, [spk.id]: '' }));
+                    }
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={draft}
+                    onChange={(e) =>
+                      setNameDrafts((prev) => ({ ...prev, [spk.id]: e.target.value }))
+                    }
+                    maxLength={40}
+                    placeholder={`Enter name for ${fallback}...`}
+                    aria-label={`Name for ${fallback}`}
+                    className="flex-1 px-3 py-1.5 rounded-lg bg-neutral-900 border border-neutral-700 text-white placeholder-neutral-500 text-xs md:text-sm focus:outline-none focus:border-cyan-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!draft.trim()}
+                    className="px-3.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold disabled:opacity-40"
+                  >
+                    Save
+                  </button>
+                </form>
 
                 {roster.length > 0 && (
                   <div className="flex flex-wrap gap-2">

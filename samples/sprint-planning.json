@@ -1,0 +1,27 @@
+{
+  "title": "Sprint 14 Planning Call",
+  "meetingDate": "2026-12-02T09:30:00.000Z",
+  "speakers": [
+    { "id": "mic:0", "displayName": "Alex", "isOwner": true },
+    { "id": "tab:0", "displayName": "Sam", "isOwner": false },
+    { "id": "tab:1", "displayName": "Elena", "isOwner": false }
+  ],
+  "segments": [
+    { "speakerId": "mic:0", "startMs": 1500, "endMs": 7000, "text": "Let's plan Sprint 14. Main focus is WebSocket reconnect stability and notes evidence verification." },
+    { "speakerId": "tab:0", "startMs": 9000, "endMs": 16000, "text": "We talked about switching Redis pubsub for Postgres LISTEN, but let's keep our in-memory session map for this sprint." },
+    { "speakerId": "tab:1", "startMs": 18000, "endMs": 24000, "text": "Agreed, we will keep the in-memory session map for Sprint 14." },
+    { "speakerId": "tab:0", "startMs": 26000, "endMs": 33000, "text": "I'll add exponential backoff to the WebSocket client reconnect loop today." },
+    { "speakerId": "mic:0", "startMs": 35000, "endMs": 42000, "text": "I'll write the unit tests for evidenceCheck token overlap before Thursday." },
+    { "speakerId": "tab:1", "startMs": 45000, "endMs": 53000, "text": "We also need someone to benchmark cold-start latency on Neon, no owner picked yet." }
+  ],
+  "expected": {
+    "decisions": [
+      { "text": "Keep the in-memory session map for Sprint 14", "atMs": 18000, "quote": "Agreed, we will keep the in-memory session map for Sprint 14." }
+    ],
+    "actionItems": [
+      { "task": "Add exponential backoff to the WebSocket client reconnect loop", "owner": "Sam", "due": "2026-12-02", "atMs": 26000, "quote": "I'll add exponential backoff to the WebSocket client reconnect loop today." },
+      { "task": "Write unit tests for evidenceCheck token overlap", "owner": "Alex", "due": "2026-12-03", "atMs": 35000, "quote": "I'll write the unit tests for evidenceCheck token overlap before Thursday." },
+      { "task": "Benchmark cold-start latency on Neon", "owner": null, "due": null, "atMs": 45000, "quote": "We also need someone to benchmark cold-start latency on Neon, no owner picked yet." }
+    ]
+  }
+}

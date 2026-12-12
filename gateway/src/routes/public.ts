@@ -15,8 +15,8 @@ import { getNotes, getNotesByShareToken } from '../db/repos/notes.js';
 import { listSpeakersByMeeting } from '../db/repos/speakers.js';
 import { listSegments } from '../db/repos/segments.js';
 import { listMoments } from '../db/repos/moments.js';
-import { getProjectByIdForOwner } from '../db/repos/projects.js';
-import { checkRegistryRateLimit, requireOwnerToken } from './auth.js';
+import { getProjectAccessRole, getProjectByIdForOwner } from '../db/repos/projects.js';
+import { checkRegistryRateLimit, extractOwnerToken, hashOwnerToken, requireOwnerToken } from './auth.js';
 
 const ShareExpirySchema = z.object({
   days: z.number().int().min(1).max(365).nullable()
@@ -87,11 +87,27 @@ export async function registerPublicRoutes(fastify: FastifyInstance): Promise<vo
   fastify.get<{ Params: { id: string } }>(
     '/meetings/:id/done',
     async (req, reply) => {
-      if (!(await requireOwnerToken(req, reply))) return;
+      if (!checkRegistryRateLimit(req.ip || '127.0.0.1')) {
+        return reply.status(429).send({ code: 'RATE_LIMIT_EXCEEDED', message: 'Too many requests.' });
+      }
+      const callerToken = extractOwnerToken(req);
+      if (!callerToken) {
+        return reply.status(401).send({ code: 'UNAUTHORIZED', message: 'Owner token is required.' });
+      }
+      const callerHash = hashOwnerToken(callerToken);
 
       const meeting = await getMeetingById(req.params.id);
       if (!meeting) {
         return reply.status(404).send({ code: 'MEETING_NOT_FOUND', message: 'Meeting not found.' });
+      }
+
+      const isOwner = meeting.ownerTokenHash === callerHash;
+      let memberAccess: { project: { id: string; name: string }; role: 'owner' | 'member' } | null = null;
+      if (!isOwner && meeting.projectId) {
+        memberAccess = await getProjectAccessRole(meeting.projectId, callerHash);
+      }
+      if (!isOwner && !memberAccess) {
+        return reply.status(401).send({ code: 'UNAUTHORIZED', message: 'Invalid owner token.' });
       }
 
       const [notesData, speakersList, segs, momentsList, projectRec] = await Promise.all([
@@ -134,9 +150,10 @@ export async function registerPublicRoutes(fastify: FastifyInstance): Promise<vo
           endedAt: meeting.endedAt,
           status: meeting.status,
           language: meeting.language,
-          shareToken: meeting.shareToken,
-          shareExpiresAt: meeting.shareExpiresAt,
+          shareToken: isOwner ? meeting.shareToken : null,
+          shareExpiresAt: isOwner ? meeting.shareExpiresAt : null,
           allowPublicAsk: meeting.allowPublicAsk,
+          role: isOwner ? 'owner' : 'member',
           project: projectRec ? { id: projectRec.id, name: projectRec.name } : null
         },
         speakers: speakersList.map((s) => ({

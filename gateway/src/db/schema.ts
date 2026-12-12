@@ -12,6 +12,7 @@ export const projects = pgTable('projects', {
   name: text('name').notNull(),
   description: text('description'),
   colorIndex: integer('color_index').default(0).notNull(),
+  accessCode: text('access_code'),
   summaryCache: jsonb('summary_cache').$type<{
     summary: string;
     citations: Array<{ meetingId: string; meetingTitle: string }>;
@@ -26,6 +27,21 @@ export const projects = pgTable('projects', {
 
 export type Project = typeof projects.$inferSelect;
 export type NewProject = typeof projects.$inferInsert;
+
+export const projectMembers = pgTable(
+  'project_members',
+  {
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    memberTokenHash: text('member_token_hash').notNull(),
+    role: text('role').default('member').notNull(),
+    joinedAt: timestamp('joined_at', { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => [primaryKey({ columns: [table.projectId, table.memberTokenHash] })]
+);
+
+export type ProjectMember = typeof projectMembers.$inferSelect;
 
 /**
  * meetings table
@@ -45,7 +61,9 @@ export const meetings = pgTable('meetings', {
   language: text('language').notNull().default('en'),
   roster: jsonb('roster').$type<string[]>().default([]).notNull(),
   rediarizationProposal: jsonb('rediarization_proposal'),
-  allowPublicAsk: boolean('allow_public_ask').default(false).notNull()
+  allowPublicAsk: boolean('allow_public_ask').default(false).notNull(),
+  source: text('source').default('browser').notNull(),
+  meetUrl: text('meet_url')
 });
 
 export type Meeting = typeof meetings.$inferSelect;
@@ -187,3 +205,31 @@ export const chunks = pgTable('chunks', {
 
 export type ChunkRecord = typeof chunks.$inferSelect;
 export type NewChunkRecord = typeof chunks.$inferInsert;
+
+export interface BotParticipantMeta {
+  name: string;
+  role?: string;
+}
+
+export const botSessions = pgTable('bot_sessions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  meetingId: uuid('meeting_id')
+    .notNull()
+    .references(() => meetings.id, { onDelete: 'cascade' }),
+  ownerTokenHash: text('owner_token_hash').notNull(),
+  meetUrl: text('meet_url').notNull(),
+  botName: text('bot_name').default('Vinxa AI Notetaker').notNull(),
+  status: text('status').default('joining').notNull(),
+  audioConfirmed: boolean('audio_confirmed').default(false).notNull(),
+  profileKey: text('profile_key'),
+  errorCode: text('error_code'),
+  errorMessage: text('error_message'),
+  participantsMeta: jsonb('participants_meta').$type<BotParticipantMeta[]>().default([]).notNull(),
+  joinedAt: timestamp('joined_at', { withTimezone: true }),
+  endedAt: timestamp('ended_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
+});
+
+export type BotSessionRecord = typeof botSessions.$inferSelect;
+export type NewBotSessionRecord = typeof botSessions.$inferInsert;

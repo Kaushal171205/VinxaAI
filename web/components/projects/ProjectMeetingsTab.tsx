@@ -29,6 +29,7 @@ function ShareStatusBadge({ status }: { status: ProjectMeetingItem['shareStatus'
 
 export function ProjectMeetingsTab({
   projectId,
+  isOwner = true,
   meetings,
   total,
   loading,
@@ -43,6 +44,7 @@ export function ProjectMeetingsTab({
   onLoadMore
 }: {
   projectId: string | null;
+  isOwner?: boolean;
   meetings: ProjectMeetingItem[];
   total: number;
   loading: boolean;
@@ -110,7 +112,7 @@ export function ProjectMeetingsTab({
         </div>
 
         <div className="flex items-center gap-2 text-xs">
-          {meetings.length > 0 && (
+          {isOwner && meetings.length > 0 && (
             <button
               type="button"
               onClick={toggleAll}
@@ -172,13 +174,15 @@ export function ProjectMeetingsTab({
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${m.title}`}
-                      checked={isSelected}
-                      onChange={() => toggleOne(m.id)}
-                      className="mt-1 h-4 w-4 rounded border-line bg-surface-2 accent-[#2cc6d2] shrink-0"
-                    />
+                    {isOwner && (
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${m.title}`}
+                        checked={isSelected}
+                        onChange={() => toggleOne(m.id)}
+                        className="mt-1 h-4 w-4 rounded border-line bg-surface-2 accent-[#2cc6d2] shrink-0"
+                      />
+                    )}
                     <div className="space-y-1 min-w-0">
                       <Link
                         href={`/meetings/${m.id}/done`}
@@ -199,6 +203,11 @@ export function ProjectMeetingsTab({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {m.source === 'bot' && (
+                      <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-pill border border-accent/40 bg-accent/15 text-accent">
+                        Vinxa Bot
+                      </span>
+                    )}
                     <TrustChip
                       verifiedCount={m.trustSummary.verifiedCount}
                       totalCount={m.trustSummary.totalCount}
@@ -232,14 +241,16 @@ export function ProjectMeetingsTab({
                         Copy share link
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setMoveTargetIds([m.id])}
-                      className="rounded-pill border border-line bg-surface-2 px-3 py-1.5 text-xs font-semibold text-ink hover:border-accent min-h-[36px]"
-                    >
-                      Shift to…
-                    </button>
-                    {projectId !== null && (
+                    {isOwner && (
+                      <button
+                        type="button"
+                        onClick={() => setMoveTargetIds([m.id])}
+                        className="rounded-pill border border-line bg-surface-2 px-3 py-1.5 text-xs font-semibold text-ink hover:border-accent min-h-[36px]"
+                      >
+                        Shift to…
+                      </button>
+                    )}
+                    {isOwner && projectId !== null && (
                       <button
                         type="button"
                         onClick={() => void onMoveMeetings([m.id], null)}
@@ -250,7 +261,7 @@ export function ProjectMeetingsTab({
                     )}
                   </div>
 
-                  {!isDeleting ? (
+                  {isOwner && (!isDeleting ? (
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteId(m.id)}
@@ -277,7 +288,7 @@ export function ProjectMeetingsTab({
                         Cancel
                       </button>
                     </div>
-                  )}
+                  ))}
                 </div>
               </article>
             );

@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import { decodeFrame, ServerMessage, ClientMessageSchema, SpeakerId } from '@wrapup/shared';
 import { config } from '../config.js';
 import { sessionManager } from './sessionManager.js';
-import { addMoment, renameSpeakerInSegments } from '../db/repos/index.js';
+import { addMoment, getMeetingById, renameSpeakerInSegments } from '../db/repos/index.js';
 import {
   renameMeetingSpeaker,
   mergeMeetingSpeakers,
@@ -39,6 +39,10 @@ export async function registerStreamHandler(fastify: FastifyInstance): Promise<v
     '/stream',
     { websocket: true },
     async (socket, req) => {
+      // Disable Nagle's algorithm on client WebSocket TCP socket for low-latency control/transcript frames
+      const rawSock = (socket as unknown as { _socket?: { setNoDelay?: (noDelay: boolean) => void } })._socket;
+      rawSock?.setNoDelay?.(true);
+
       const clientIp = req.ip || '127.0.0.1';
 
       // 1. IP Rate Limiting Guard
@@ -97,8 +101,11 @@ export async function registerStreamHandler(fastify: FastifyInstance): Promise<v
       // patch it in the 'start' handler below so the mic speaker label is correct.
       let session: Awaited<ReturnType<typeof sessionManager.createOrResumeSession>>;
       try {
-        session = await sessionManager.createOrResumeSession(meetingId, socket);
-        fastify.log.info({ meetingId }, 'Session established for WebSocket stream');
+        const meeting = await getMeetingById(meetingId).catch(() => null);
+        session = await sessionManager.createOrResumeSession(meetingId, socket, 'You', 'en', {
+          skipStt: meeting?.source === 'bot'
+        });
+        fastify.log.info({ meetingId, skipStt: meeting?.source === 'bot' }, 'Session established for WebSocket stream');
       } catch (err) {
         fastify.log.error(err, 'Failed to establish session for WebSocket stream');
         const msg: ServerMessage = {

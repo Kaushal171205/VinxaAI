@@ -1,5 +1,8 @@
 import { WebSocket } from 'ws';
+import { config } from '../config.js';
 import { SttProvider, SttSession, SttSessionOptions, SttResult, SttWord } from './SttAdapter.js';
+import { ChannelUtteranceMux } from './utterance.js';
+import { normalizeHinglishTranscript } from './hinglishNormalizer.js';
 
 export interface DeepgramWord {
   word: string;
@@ -104,6 +107,49 @@ export function dominantSpeaker(words: DeepgramWord[]): number | undefined {
   return bestSpeaker;
 }
 
+/**
+ * Builds the Deepgram Live Streaming WebSocket URL.
+ * Configured for Nova-3 Multilingual code-switching (English + Hindi / Hinglish) by default:
+ * - https://developers.deepgram.com/docs/multilingual-code-switching (model=nova-3, language=multi)
+ * - https://developers.deepgram.com/docs/language-hint (repeatable language_hint=en&language_hint=hi)
+ */
+export function buildDeepgramStreamUrl(opts: SttSessionOptions): string {
+  const sampleRate = opts.sampleRate || 16000;
+  // Deepgram Live Streaming API parameters verified against official docs:
+  // - https://developers.deepgram.com/docs/live-streaming-audio (encoding, sample_rate, channels, model=nova-3)
+  // - https://developers.deepgram.com/docs/diarization (diarize=true returns word-level speaker integers on streaming)
+  // - https://developers.deepgram.com/docs/interim-results (interim_results=true)
+  // - https://developers.deepgram.com/docs/smart-format (smart_format=true, punctuate=true)
+  // - https://developers.deepgram.com/docs/endpointing (endpointing=300, utterance_end_ms=1000)
+  const params = new URLSearchParams({
+    model: 'nova-3',
+    encoding: 'linear16',
+    sample_rate: sampleRate.toString(),
+    channels: '1',
+    interim_results: 'true',
+    smart_format: 'true',
+    punctuate: 'true',
+    diarize: opts.diarize ? 'true' : 'false',
+    endpointing: '300',
+    utterance_end_ms: '1000'
+  });
+
+  if (opts.diarize) {
+    params.set('words', 'true');
+  }
+
+  const lang = opts.language?.trim().toLowerCase();
+  if (!lang || lang === 'en' || lang === 'multi' || lang === 'hinglish') {
+    params.set('language', 'multi');
+    params.append('language_hint', 'en');
+    params.append('language_hint', 'hi');
+  } else {
+    params.set('language', lang);
+  }
+
+  return `wss://api.deepgram.com/v1/listen?${params.toString()}`;
+}
+
 export class DeepgramSttSession implements SttSession {
   private apiKey: string;
   private opts: SttSessionOptions;
@@ -119,6 +165,8 @@ export class DeepgramSttSession implements SttSession {
 
   private audioQueue: Buffer[] = [];
   private sessionStartWallClock = 0;
+  private utteranceMux = new ChannelUtteranceMux();
+  private utteranceFlushTimer: NodeJS.Timeout | null = null;
 
   constructor(apiKey: string, opts: SttSessionOptions) {
     this.apiKey = apiKey;
@@ -129,35 +177,7 @@ export class DeepgramSttSession implements SttSession {
   private connect(): void {
     if (this.isClosed) return;
 
-    const sampleRate = this.opts.sampleRate || 16000;
-    // Deepgram Live Streaming API parameters verified against official docs:
-    // - https://developers.deepgram.com/docs/live-streaming-audio (encoding, sample_rate, channels, model=nova-3)
-    // - https://developers.deepgram.com/docs/diarization (diarize=true returns word-level speaker integers on streaming)
-    // - https://developers.deepgram.com/docs/interim-results (interim_results=true)
-    // - https://developers.deepgram.com/docs/smart-format (smart_format=true, punctuate=true)
-    // - https://developers.deepgram.com/docs/endpointing (endpointing=300, utterance_end_ms=1500)
-    const params = new URLSearchParams({
-      model: 'nova-3',
-      encoding: 'linear16',
-      sample_rate: sampleRate.toString(),
-      channels: '1',
-      interim_results: 'true',
-      smart_format: 'true',
-      punctuate: 'true',
-      diarize: this.opts.diarize ? 'true' : 'false',
-      endpointing: '300',
-      utterance_end_ms: '1500'
-    });
-
-    if (this.opts.diarize) {
-      params.set('words', 'true');
-    }
-
-    if (this.opts.language) {
-      params.set('language', this.opts.language);
-    }
-
-    const url = `wss://api.deepgram.com/v1/listen?${params.toString()}`;
+    const url = buildDeepgramStreamUrl(this.opts);
 
     try {
       this.ws = new WebSocket(url, {
@@ -171,6 +191,10 @@ export class DeepgramSttSession implements SttSession {
     }
 
     this.ws.on('open', () => {
+      // Disable Nagle's algorithm on Deepgram WebSocket TCP socket for low-latency audio/result frames
+      const rawSock = (this.ws as unknown as { _socket?: { setNoDelay?: (noDelay: boolean) => void } })._socket;
+      rawSock?.setNoDelay?.(true);
+
       this.reconnectAttempts = 0;
       this.startKeepAlive();
 
@@ -200,41 +224,68 @@ export class DeepgramSttSession implements SttSession {
     });
   }
 
+  private emitAssembled(results: SttResult[]): void {
+    for (const r of results) {
+      this.onResultCallback?.(r);
+    }
+  }
+
+  private scheduleUtteranceFlush(): void {
+    if (this.utteranceFlushTimer) clearTimeout(this.utteranceFlushTimer);
+    this.utteranceFlushTimer = setTimeout(() => {
+      this.emitAssembled(this.utteranceMux.flushAll());
+    }, 900);
+  }
+
   private handleMessage(raw: Buffer): void {
     try {
       const data = JSON.parse(raw.toString('utf-8'));
+
+      // UtteranceEnd is independent of speech_final; ignore last_word_end=-1 (already finalized).
+      // https://developers.deepgram.com/docs/utterance-end
+      if (data.type === 'UtteranceEnd') {
+        if (data.last_word_end === -1) return;
+        if (this.utteranceFlushTimer) clearTimeout(this.utteranceFlushTimer);
+        this.emitAssembled(this.utteranceMux.flushAll());
+        return;
+      }
+
       if (data.type === 'Results' && data.channel?.alternatives?.[0]) {
         const alt = data.channel.alternatives[0];
         const isFinal = Boolean(data.is_final);
-        const transcript = alt.transcript?.trim();
+        // speech_final means endpointing detected a pause — commit the utterance then.
+        // https://developers.deepgram.com/docs/understand-endpointing-interim-results
+        const speechFinal = Boolean(data.speech_final);
+        const rawTranscript = alt.transcript?.trim();
 
+        if (!rawTranscript) return;
+
+        const transcript = normalizeHinglishTranscript(rawTranscript, {
+          enabled: config.HINGLISH_ROMANIZE
+        });
         if (!transcript) return;
 
         const words: DeepgramWord[] = alt.words || [];
+        const startMs = Math.round((data.start ?? 0) * 1000);
+        const durationMs = Math.round((data.duration ?? 0) * 1000);
 
-        // Interim results: carry the speaker of their dominant word and flag unstable.
-        // Client must not show a speaker change or trigger naming prompts on interim text.
+        let chunks: SttResult[];
         if (!isFinal) {
-          const startMs = Math.round((data.start ?? 0) * 1000);
-          const durationMs = Math.round((data.duration ?? 0) * 1000);
-          this.onResultCallback?.({
-            text: transcript,
-            isFinal: false,
-            isUnstable: true,
-            startMs,
-            endMs: startMs + durationMs,
-            speakerId: this.opts.diarize ? dominantSpeaker(words) : undefined,
-            confidence: alt.confidence
-          });
-          return;
-        }
-
-        // Final diarized results: group consecutive words by speaker into sub-segments
-        if (this.opts.diarize && words.length > 0) {
-          const subSegments = splitBySpeaker(words);
-          for (const sub of subSegments) {
-            this.onResultCallback?.({
-              text: sub.text,
+          chunks = [
+            {
+              text: transcript,
+              isFinal: false,
+              isUnstable: true,
+              startMs,
+              endMs: startMs + durationMs,
+              speakerId: this.opts.diarize ? dominantSpeaker(words) : undefined,
+              confidence: alt.confidence
+            }
+          ];
+        } else if (this.opts.diarize && words.length > 0) {
+          chunks = splitBySpeaker(words)
+            .map((sub) => ({
+              text: normalizeHinglishTranscript(sub.text, { enabled: config.HINGLISH_ROMANIZE }),
               isFinal: true,
               isUnstable: false,
               startMs: sub.startMs,
@@ -242,20 +293,28 @@ export class DeepgramSttSession implements SttSession {
               speakerId: sub.speakerId,
               confidence: sub.confidence ?? alt.confidence,
               words: sub.words
-            });
-          }
+            }))
+            .filter((c) => c.text.length > 0);
+          if (chunks.length === 0) return;
         } else {
-          // Non-diarized final result (e.g. mic when SHARED_MIC_MODE=false)
-          const startMs = Math.round((data.start ?? 0) * 1000);
-          const durationMs = Math.round((data.duration ?? 0) * 1000);
-          this.onResultCallback?.({
-            text: transcript,
-            isFinal: true,
-            isUnstable: false,
-            startMs,
-            endMs: startMs + durationMs,
-            confidence: alt.confidence
-          });
+          chunks = [
+            {
+              text: transcript,
+              isFinal: true,
+              isUnstable: false,
+              startMs,
+              endMs: startMs + durationMs,
+              confidence: alt.confidence
+            }
+          ];
+        }
+
+        const assembled = this.utteranceMux.ingest({ results: chunks, isFinal, speechFinal });
+        this.emitAssembled(assembled);
+        if (isFinal && !speechFinal) this.scheduleUtteranceFlush();
+        if (speechFinal && this.utteranceFlushTimer) {
+          clearTimeout(this.utteranceFlushTimer);
+          this.utteranceFlushTimer = null;
         }
       }
     } catch {
@@ -322,6 +381,11 @@ export class DeepgramSttSession implements SttSession {
   async close(): Promise<void> {
     this.isClosed = true;
     this.stopKeepAlive();
+    if (this.utteranceFlushTimer) {
+      clearTimeout(this.utteranceFlushTimer);
+      this.utteranceFlushTimer = null;
+    }
+    this.emitAssembled(this.utteranceMux.flushAll());
 
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {

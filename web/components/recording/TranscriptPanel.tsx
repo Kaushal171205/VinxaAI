@@ -402,9 +402,13 @@ export function TranscriptPanel({
                   aria-label="New speaker name"
                   value={renameInput}
                   onChange={(e) => setRenameInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Escape') setPopover(null);
+                  }}
                   autoFocus
                   maxLength={40}
-                  className="w-full rounded-input border border-paper-line px-3 py-2 text-sm text-paper-ink focus:outline-none focus:ring-2 focus:ring-accent"
+                  className="select-text w-full rounded-input border border-paper-line px-3 py-2 text-sm text-paper-ink focus:outline-none focus:ring-2 focus:ring-accent"
                 />
                 <div className="flex justify-end gap-2">
                   <Button variant="outline" size="sm" onClick={() => setPopover(null)}>

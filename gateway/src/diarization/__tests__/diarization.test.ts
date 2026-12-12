@@ -37,7 +37,7 @@ describe('Task D2: Diarized Streaming', () => {
     assert.equal(dom, 1);
   });
 
-  it('SpeakerTracker numbers IDs stably by first appearance, defers speaker_new until >=4 words on FINAL, and never emits on interim', async () => {
+  it('SpeakerTracker numbers IDs stably by first appearance, ignores single filler, and emits speaker_new on >=1s or >=2 words', async () => {
     const persisted: SpeakerRecord[] = [];
     const tracker = new SpeakerTracker({
       meetingId: 'm-1',
@@ -63,24 +63,25 @@ describe('Task D2: Diarized Streaming', () => {
     assert.equal(interim.speakerNewEvent, undefined);
     assert.equal(persisted.length, 0);
 
-    // Short final filler (< 4 words) registers speaker tab:0, but defers speaker_new
+    // Single filler FINAL does NOT create a speaker or trigger speaker_new
     const filler = tracker.observeResult({
       channel: 'tab',
       rawSpeakerIndex: 2,
       startMs: 200,
-      text: 'Yeah sure.',
+      endMs: 400,
+      text: 'Yeah.',
       segmentId: 'seg-f1',
       isFinal: true
     });
-    assert.equal(filler.speakerId, 'tab:0');
     assert.equal(filler.speakerNewEvent, undefined);
-    assert.equal(persisted.length, 1);
+    assert.equal(persisted.length, 0);
 
-    // Substantive final (>= 4 words) triggers speaker_new once
+    // Substantive final (>= 2 words) triggers speaker_new once
     const substantive = tracker.observeResult({
       channel: 'tab',
       rawSpeakerIndex: 2,
       startMs: 1000,
+      endMs: 2500,
       text: 'Let us review the deployment timeline today.',
       segmentId: 'seg-f2',
       isFinal: true
@@ -89,6 +90,7 @@ describe('Task D2: Diarized Streaming', () => {
     assert.ok(substantive.speakerNewEvent);
     assert.equal(substantive.speakerNewEvent?.speaker.id, 'tab:0');
     assert.equal(substantive.speakerNewEvent?.triggeringSegmentId, 'seg-f2');
+    assert.equal(persisted.length, 1);
 
     // Second substantive final does NOT re-emit speaker_new
     const second = tracker.observeResult({
@@ -112,6 +114,36 @@ describe('Task D2: Diarized Streaming', () => {
     });
     assert.equal(micLine.speakerId, 'mic:0');
     assert.equal(tracker.resolveDisplayName('mic:0').displayName, 'Alex');
+  });
+
+  it('SpeakerTracker emits speaker_new once cumulative FINAL words reach 2 or >= 1s speech', async () => {
+    const tracker = new SpeakerTracker({
+      meetingId: 'm-cum',
+      deps: { persistSpeaker: async () => {}, loadSpeakers: async () => [] }
+    });
+
+    const first = tracker.observeResult({
+      channel: 'tab',
+      rawSpeakerIndex: 0,
+      startMs: 0,
+      endMs: 300,
+      text: 'Hello',
+      segmentId: 'a',
+      isFinal: true
+    });
+    assert.equal(first.speakerNewEvent, undefined);
+
+    const second = tracker.observeResult({
+      channel: 'tab',
+      rawSpeakerIndex: 0,
+      startMs: 400,
+      endMs: 800,
+      text: 'team.',
+      segmentId: 'b',
+      isFinal: true
+    });
+    assert.ok(second.speakerNewEvent);
+    assert.equal(second.speakerId, 'tab:0');
   });
 
   it('SpeakerTracker restores state from DB on reconnect without renumbering', async () => {

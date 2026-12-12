@@ -102,6 +102,24 @@ export async function indexMeetingChunks(meetingId: string): Promise<number> {
         kind: 'notes'
       });
     }
+    if ((notesRec.agenda ?? []).length > 0) {
+      noteChunkInputs.push({
+        startMs: 0,
+        endMs: 0,
+        text: `Agenda (${meeting.title}): ${(notesRec.agenda ?? []).join('; ')}`,
+        speakers: ['Notes'],
+        kind: 'notes'
+      });
+    }
+    if ((notesRec.minutesOfMeeting ?? []).length > 0) {
+      noteChunkInputs.push({
+        startMs: 0,
+        endMs: 0,
+        text: `Minutes of Meeting (${meeting.title}): ${(notesRec.minutesOfMeeting ?? []).join(' | ')}`,
+        speakers: ['Notes'],
+        kind: 'notes'
+      });
+    }
     for (const d of notesRec.decisions ?? []) {
       noteChunkInputs.push({
         startMs: d.atMs ?? 0,

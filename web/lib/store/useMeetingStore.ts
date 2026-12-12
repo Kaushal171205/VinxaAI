@@ -64,6 +64,8 @@ export interface MeetingState {
   pendingNamePrompts: PendingNamePrompt[];
   speakerSuggestions: SpeakerSuggestion[];
   dismissedSuggestionKeys: Record<string, true>;
+  skippedNamePromptIds: Record<string, true>;
+  skippedSegmentIds: Record<string, true>;
 
   latencyMs: number;
   latencyDetails?: { p50?: number; p95?: number };
@@ -92,6 +94,8 @@ export interface MeetingState {
   setLatency: (latencyMs: number, details?: { p50?: number; p95?: number }) => void;
   setSpeakerOverride: (original: string, override: string) => void;
   setSpeakers: (speakersList: SpeakerRecord[]) => void;
+  upsertTentativeSpeaker: (speaker: SpeakerRecord) => void;
+  retractTentativeSpeaker: (speakerId: SpeakerId, mergedIntoId?: SpeakerId) => void;
   enqueueSpeakerNew: (prompt: {
     speaker: SpeakerRecord;
     triggeringSegmentId: string;
@@ -150,6 +154,8 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
   pendingNamePrompts: [],
   speakerSuggestions: [],
   dismissedSuggestionKeys: {},
+  skippedNamePromptIds: {},
+  skippedSegmentIds: {},
 
   latencyMs: 0,
   latencyDetails: undefined,
@@ -188,15 +194,56 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
         };
       }
 
-      const existingIndex = state.segments.findIndex((s) => s.id === event.id);
-      if (existingIndex >= 0) {
-        const updated = [...state.segments];
-        updated[existingIndex] = event;
-        return { segments: updated, speakers: nextSpeakers };
+      let segments = [...state.segments];
+      if (event.isFinal) {
+        segments = segments.filter(
+          (s) => s.isFinal || s.channel !== event.channel || s.id === event.id
+        );
       }
 
-      const updated = [...state.segments, event].sort((a, b) => a.startMs - b.startMs);
-      return { segments: updated, speakers: nextSpeakers };
+      const existingIndex = segments.findIndex((s) => s.id === event.id);
+      const sameChannelInterim = segments.findIndex(
+        (s) => !s.isFinal && s.channel === event.channel
+      );
+
+      if (existingIndex >= 0) {
+        segments[existingIndex] = event;
+      } else if (!event.isFinal && sameChannelInterim >= 0) {
+        segments[sameChannelInterim] = event;
+      } else {
+        if (event.isFinal) {
+          for (let i = segments.length - 1; i >= 0; i--) {
+            if (!segments[i].isFinal && segments[i].channel === event.channel) {
+              segments.splice(i, 1);
+            }
+          }
+        }
+        segments.push(event);
+        segments.sort((a, b) => a.startMs - b.startMs);
+      }
+
+      let pendingNamePrompts = state.pendingNamePrompts;
+      const speakerId = event.speakerId;
+      if (
+        event.isFinal &&
+        speakerId &&
+        speakerId.startsWith('tab:') &&
+        countWords(event.text) >= 2 &&
+        !nextSpeakers[speakerId]?.displayName?.trim() &&
+        !state.skippedSegmentIds[event.id] &&
+        !pendingNamePrompts.some((p) => p.speakerId === speakerId)
+      ) {
+        pendingNamePrompts = [
+          ...pendingNamePrompts,
+          {
+            speakerId,
+            quote: event.text,
+            triggeringSegmentId: event.id
+          }
+        ];
+      }
+
+      return { segments, speakers: nextSpeakers, pendingNamePrompts };
     }),
 
   addMoment: (moment) =>
@@ -245,18 +292,50 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       return { speakers: next };
     }),
 
+  upsertTentativeSpeaker: (speaker) =>
+    set((state) => {
+      if (state.speakers[speaker.id]) return state;
+      return {
+        speakers: {
+          ...state.speakers,
+          [speaker.id]: { ...speaker, tentative: true }
+        }
+      };
+    }),
+
+  retractTentativeSpeaker: (speakerId) =>
+    set((state) => {
+      const existing = state.speakers[speakerId];
+      if (!existing || !existing.tentative || existing.displayName || existing.aliasOf) {
+        return state;
+      }
+      const nextSpeakers = { ...state.speakers };
+      delete nextSpeakers[speakerId];
+      return { speakers: nextSpeakers };
+    }),
+
   enqueueSpeakerNew: ({ speaker, triggeringSegmentId, quote }) =>
     set((state) => {
+      const prev = state.speakers[speaker.id];
+      const mergedSpeaker: SpeakerRecord = prev
+        ? {
+            ...speaker,
+            displayName: prev.displayName ?? speaker.displayName,
+            aliasOf: prev.aliasOf ?? speaker.aliasOf,
+            tentative: false
+          }
+        : { ...speaker, tentative: false };
       const nextSpeakers = {
         ...state.speakers,
-        [speaker.id]: state.speakers[speaker.id] ?? speaker
+        [speaker.id]: mergedSpeaker
       };
 
-      // Never prompt for mic channel, already-named speakers, or <4 words
+      // Never prompt for mic channel, already-named speakers, or 1-word fillers
       if (
         !speaker.id.startsWith('tab:') ||
         Boolean(speaker.displayName?.trim()) ||
-        countWords(quote) < 4 ||
+        countWords(quote) < 2 ||
+        state.skippedSegmentIds[triggeringSegmentId] ||
         state.pendingNamePrompts.some((p) => p.speakerId === speaker.id)
       ) {
         return { speakers: nextSpeakers };
@@ -279,9 +358,16 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
     }),
 
   dismissNamePrompt: (speakerId) =>
-    set((state) => ({
-      pendingNamePrompts: state.pendingNamePrompts.filter((p) => p.speakerId !== speakerId)
-    })),
+    set((state) => {
+      const skipped = state.pendingNamePrompts.find((p) => p.speakerId === speakerId);
+      const nextSkippedSegments = skipped
+        ? { ...state.skippedSegmentIds, [skipped.triggeringSegmentId]: true as const }
+        : state.skippedSegmentIds;
+      return {
+        pendingNamePrompts: state.pendingNamePrompts.filter((p) => p.speakerId !== speakerId),
+        skippedSegmentIds: nextSkippedSegments
+      };
+    }),
 
   addSpeakerSuggestion: (s) =>
     set((state) => {
@@ -615,6 +701,8 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       segmentSpeakerOverrides: {},
       editStack: [],
       pendingNamePrompts: [],
+      skippedNamePromptIds: {},
+      skippedSegmentIds: {},
       speakerSuggestions: [],
       dismissedSuggestionKeys: {},
       latencyMs: 0,

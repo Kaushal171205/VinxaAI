@@ -1,3 +1,4 @@
+
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -6,6 +7,7 @@ import { config } from '../src/config.js';
 import { createSttProvider } from '../src/stt/index.js';
 import { SpeakerTracker } from '../src/diarization/SpeakerTracker.js';
 import { smoothSegments } from '../src/diarization/smoothing.js';
+import { SpeakerLatencyTracker } from '../src/diarization/latencyTracker.js';
 
 interface ReplayLine {
   id: string;
@@ -58,7 +60,9 @@ async function main() {
   }
 
   const { pcm, sampleRate } = readWavPcm16(wavPath);
-  const bytesPer100ms = Math.round((sampleRate * 2) / 10);
+  const chunkArg = process.argv.find((a) => a.startsWith('--chunk-ms='));
+  const chunkMs = chunkArg ? Math.max(20, Math.min(200, Number.parseInt(chunkArg.split('=')[1], 10) || 100)) : 100;
+  const bytesPerChunk = Math.round((sampleRate * 2 * chunkMs) / 1000);
 
   const provider = createSttProvider(config.STT_PROVIDER, config.DEEPGRAM_API_KEY);
   const session = provider.createSession({
@@ -77,19 +81,34 @@ async function main() {
 
   const finalLines: ReplayLine[] = [];
   const speakerNewEvents: string[] = [];
+  const latencyTracker = new SpeakerLatencyTracker();
 
   session.onResult((r) => {
     const segId = crypto.randomUUID();
+    const firstWordMs = r.words?.[0]?.startMs ?? r.startMs;
+    const rawKey = `tab:${r.speakerId ?? 0}`;
+    if (!r.isFinal) {
+      latencyTracker.recordInterim(rawKey, firstWordMs);
+    } else {
+      latencyTracker.recordFinal(rawKey, firstWordMs);
+    }
+
     const observed = tracker.observeResult({
       channel: 'tab',
       rawSpeakerIndex: r.speakerId,
       startMs: r.startMs,
+      endMs: r.endMs,
       text: r.text,
       segmentId: segId,
       isFinal: r.isFinal
     });
 
+    if (observed.speakerHintEvent) {
+      latencyTracker.recordSpeakerHint(rawKey);
+    }
+
     if (observed.speakerNewEvent) {
+      latencyTracker.recordSpeakerNew(rawKey);
       speakerNewEvents.push(
         `${observed.speakerNewEvent.speaker.id} ("${observed.speakerNewEvent.quote}")`
       );
@@ -111,12 +130,13 @@ async function main() {
     console.error('[Replay STT Error]:', err.message);
   });
 
-  console.log(`Streaming ${wavPath} (${pcm.byteLength} bytes @ ${sampleRate}Hz) as TAB channel...`);
+  console.log(`Streaming ${wavPath} (${pcm.byteLength} bytes @ ${sampleRate}Hz, chunk=${chunkMs}ms) as TAB channel...`);
+  latencyTracker.resetStart(Date.now());
 
-  for (let offset = 0; offset < pcm.byteLength; offset += bytesPer100ms) {
-    const chunk = pcm.subarray(offset, Math.min(offset + bytesPer100ms, pcm.byteLength));
+  for (let offset = 0; offset < pcm.byteLength; offset += bytesPerChunk) {
+    const chunk = pcm.subarray(offset, Math.min(offset + bytesPerChunk, pcm.byteLength));
     session.sendAudio(chunk);
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, chunkMs));
   }
 
   // Wait briefly for trailing Deepgram finalization
@@ -146,6 +166,13 @@ async function main() {
   console.log(`Speaker changes: ${speakerChanges}`);
   console.log(`speaker_new events (${speakerNewEvents.length}): ${speakerNewEvents.join('; ')}`);
   console.log(`Smoothed segments: ${changes.length}`);
+
+  console.log('\n--- Per-Speaker Latency Traces ---');
+  console.table(latencyTracker.getTraces());
+  const { hops, biggestContributor } = latencyTracker.getHopPercentiles();
+  console.log('\n--- Hop Percentiles (p50 / p95) ---');
+  console.table(hops);
+  console.log(`Biggest contributor: ${biggestContributor}`);
 }
 
 main().catch((err) => {

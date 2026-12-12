@@ -13,6 +13,7 @@ import { CompactMiniContent } from '@/components/recording/CompactMiniContent';
 export default function MiniWindowFallbackPage() {
   const [recordingTimeMs, setRecordingTimeMs] = useState(0);
   const [connectionState, setConnectionState] = useState<ConnectionState>('live');
+  const [isMicMuted, setIsMicMuted] = useState(false);
   const [lines, setLines] = useState<ResolvedTranscriptLine[]>([]);
   const [speakers, setSpeakers] = useState<Record<string, SpeakerRecord>>({});
   const [roster, setRoster] = useState<string[]>([]);
@@ -29,6 +30,7 @@ export default function MiniWindowFallbackPage() {
       if (event.data?.type === 'sync') {
         setRecordingTimeMs(event.data.recordingTimeMs || 0);
         setConnectionState(event.data.connectionState || 'live');
+        setIsMicMuted(Boolean(event.data.isMicMuted));
         setLines(event.data.lines || []);
         setSpeakers(event.data.speakers || {});
         setRoster(event.data.roster || []);
@@ -49,6 +51,8 @@ export default function MiniWindowFallbackPage() {
       <CompactMiniContent
         recordingTimeMs={recordingTimeMs}
         connectionState={connectionState}
+        isMicMuted={isMicMuted}
+        onToggleMicMute={() => channel?.postMessage({ type: 'toggle_mic_mute' })}
         lines={lines}
         speakers={speakers}
         roster={roster}

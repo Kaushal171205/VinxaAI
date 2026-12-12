@@ -27,3 +27,7 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
+
+# Bot isolated browser profiles (never commit credentials)
+.bot-profiles/
+bot-profiles/

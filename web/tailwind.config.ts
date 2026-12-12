@@ -39,12 +39,16 @@ const config: Config = {
         'paper-line': 'var(--paper-line)'
       },
       borderRadius: {
-        card: '20px',
-        input: '12px',
+        card: '16px',
+        input: '10px',
         pill: '999px'
       },
+      boxShadow: {
+        card: '0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 20px -6px rgba(15, 23, 42, 0.06)',
+        soft: '0 1px 3px rgba(15, 23, 42, 0.05)'
+      },
       letterSpacing: {
-        eyebrow: '0.16em'
+        eyebrow: '0.14em'
       }
     }
   },

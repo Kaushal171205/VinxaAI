@@ -25,7 +25,7 @@ export function ProjectCard({
     : 'No meetings yet';
 
   return (
-    <article className="relative rounded-card border border-line bg-surface p-5 flex flex-col justify-between gap-4 hover:border-line-soft transition-colors">
+    <article className="relative rounded-card border border-line bg-surface p-5 flex flex-col justify-between gap-4 shadow-soft hover:shadow-card hover:border-accent/40 transition-all">
       <div className="space-y-2.5">
         <div className="flex items-start justify-between gap-3">
           <Link
@@ -42,56 +42,65 @@ export function ProjectCard({
             </h2>
           </Link>
 
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              aria-label={`Actions for ${project.name}`}
-              aria-expanded={menuOpen}
-              aria-haspopup="menu"
-              onClick={() => setMenuOpen((v) => !v)}
-              className="min-w-[36px] min-h-[36px] rounded-pill border border-line bg-surface-2 px-2.5 text-xs font-bold text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-              …
-            </button>
-            {menuOpen && (
-              <div
-                role="menu"
-                onMouseLeave={() => setMenuOpen(false)}
-                className="absolute right-0 mt-1.5 w-40 rounded-2xl border border-line bg-surface-2 shadow-xl py-1 z-20 text-xs"
-              >
+          <div className="flex items-center gap-2 shrink-0">
+            {project.role === 'member' && (
+              <span className="rounded-pill border border-accent/30 bg-mint text-accent-deep px-2.5 py-0.5 text-[11px] font-semibold">
+                Shared
+              </span>
+            )}
+            {project.role !== 'member' && (
+              <div className="relative">
                 <button
                   type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onRename(project);
-                  }}
-                  className="w-full text-left px-3.5 py-2 text-ink hover:bg-surface"
+                  aria-label={`Actions for ${project.name}`}
+                  aria-expanded={menuOpen}
+                  aria-haspopup="menu"
+                  onClick={() => setMenuOpen((v) => !v)}
+                  className="min-w-[32px] min-h-[32px] rounded-pill border border-line bg-surface-2 px-2.5 text-xs font-bold text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
-                  Rename
+                  …
                 </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onToggleArchive(project);
-                  }}
-                  className="w-full text-left px-3.5 py-2 text-ink hover:bg-surface"
-                >
-                  {project.archivedAt ? 'Unarchive' : 'Archive'}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onDeleteClick(project);
-                  }}
-                  className="w-full text-left px-3.5 py-2 text-danger hover:bg-danger-bg"
-                >
-                  Delete
-                </button>
+                {menuOpen && (
+                  <div
+                    role="menu"
+                    onMouseLeave={() => setMenuOpen(false)}
+                    className="absolute right-0 mt-1.5 w-40 rounded-xl border border-line bg-surface shadow-card py-1 z-20 text-xs"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onRename(project);
+                      }}
+                      className="w-full text-left px-3.5 py-2 text-ink hover:bg-surface"
+                    >
+                      Rename
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onToggleArchive(project);
+                      }}
+                      className="w-full text-left px-3.5 py-2 text-ink hover:bg-surface"
+                    >
+                      {project.archivedAt ? 'Unarchive' : 'Archive'}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onDeleteClick(project);
+                      }}
+                      className="w-full text-left px-3.5 py-2 text-danger hover:bg-danger-bg"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

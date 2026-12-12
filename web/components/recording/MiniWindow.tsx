@@ -59,6 +59,8 @@ export const MiniWindow = forwardRef<MiniWindowHandle, MiniWindowProps>(function
     onMergeSpeaker,
     onSkipPrompt,
     onDismissSuggestion,
+    isMicMuted = false,
+    onToggleMicMute,
     onHighlight,
     onStop,
     isOpen,
@@ -92,6 +94,8 @@ export const MiniWindow = forwardRef<MiniWindowHandle, MiniWindowProps>(function
         onSkipPrompt(event.data.speakerId);
       } else if (event.data?.type === 'dismiss_suggestion' && event.data.key) {
         onDismissSuggestion?.(event.data.key);
+      } else if (event.data?.type === 'toggle_mic_mute') {
+        onToggleMicMute?.();
       }
     };
 
@@ -99,7 +103,7 @@ export const MiniWindow = forwardRef<MiniWindowHandle, MiniWindowProps>(function
       bc.close();
       bcRef.current = null;
     };
-  }, [onHighlight, onStop, onRenameSpeaker, onMergeSpeaker, onSkipPrompt, onDismissSuggestion]);
+  }, [onHighlight, onStop, onRenameSpeaker, onMergeSpeaker, onSkipPrompt, onDismissSuggestion, onToggleMicMute]);
 
   useEffect(() => {
     if (bcRef.current && fallbackWindowRef.current && !fallbackWindowRef.current.closed) {
@@ -107,6 +111,7 @@ export const MiniWindow = forwardRef<MiniWindowHandle, MiniWindowProps>(function
         type: 'sync',
         recordingTimeMs,
         connectionState,
+        isMicMuted,
         lines: last3Lines,
         speakers,
         roster,
@@ -114,7 +119,7 @@ export const MiniWindow = forwardRef<MiniWindowHandle, MiniWindowProps>(function
         suggestions
       });
     }
-  }, [recordingTimeMs, connectionState, last3Lines, speakers, roster, pendingPrompts, suggestions]);
+  }, [recordingTimeMs, connectionState, isMicMuted, last3Lines, speakers, roster, pendingPrompts, suggestions]);
 
   const openPiP = useCallback(
     async (opts?: { allowPopupFallback?: boolean }): Promise<boolean> => {
@@ -212,6 +217,8 @@ export const MiniWindow = forwardRef<MiniWindowHandle, MiniWindowProps>(function
       <CompactMiniContent
         recordingTimeMs={recordingTimeMs}
         connectionState={connectionState}
+        isMicMuted={isMicMuted}
+        onToggleMicMute={onToggleMicMute}
         lines={lines}
         speakers={speakers}
         roster={roster}

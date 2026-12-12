@@ -1,5 +1,6 @@
 {
   "name": "overlapping_backchannels",
+  "source": "SYNTHETIC",
   "description": "Two speakers with short backchannels ('yeah', 'right') inside speaker 0 turn",
   "roster": ["Priya", "Marcus"],
   "groundTruth": [

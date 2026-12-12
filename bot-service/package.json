@@ -1,0 +1,28 @@
+{
+  "name": "bot-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/server.ts",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "login-profile": "tsx scripts/login-bot-profile.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/**/*.test.ts"
+  },
+  "dependencies": {
+    "@wrapup/shared": "workspace:*",
+    "dotenv": "^16.4.7",
+    "fastify": "^5.12.8",
+    "playwright-core": "^1.52.0",
+    "tsx": "^4.19.2",
+    "ws": "^8.18.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/ws": "^8.5.14",
+    "typescript": "^5.7.3"
+  }
+}

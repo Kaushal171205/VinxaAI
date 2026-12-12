@@ -22,11 +22,11 @@ describe('Gate M3: NamePromptCard, Roster-Full Variant, and PreStopReviewModal',
     });
     expect(useMeetingStore.getState().pendingNamePrompts.length).toBe(0);
 
-    // < 4 words never prompts
+    // 1-word filler never prompts
     store.enqueueSpeakerNew({
       speaker: { id: 'tab:0', firstSeenMs: 200, color: '1', displayName: null, aliasOf: null },
       triggeringSegmentId: 's2',
-      quote: 'Yeah sure.'
+      quote: 'Yeah.'
     });
     expect(useMeetingStore.getState().pendingNamePrompts.length).toBe(0);
 
@@ -131,6 +131,7 @@ describe('Gate M3: NamePromptCard, Roster-Full Variant, and PreStopReviewModal',
     );
     expect(html).toContain('Name Remaining Voices');
     expect(html).toContain('We should deploy on Friday.');
+    expect(html).toContain('Enter name for Speaker 2...');
     expect(html).toContain('Continue without naming');
   });
 });

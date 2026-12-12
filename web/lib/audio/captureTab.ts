@@ -29,7 +29,6 @@ export async function captureTab(options?: CaptureTabOptions): Promise<CaptureTa
   let stream: MediaStream;
   try {
     // Chrome-specific: type-widen to pass non-standard constraints
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const displayMediaOptions: Record<string, unknown> = {
       video: true,
       audio: {

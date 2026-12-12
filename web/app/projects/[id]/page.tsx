@@ -3,20 +3,26 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, notFound } from 'next/navigation';
+import { AppShell } from '@/components/layout/AppShell';
 import {
+  BotSessionView,
   bulkMoveMeetingsApi,
   deleteMeetingApi,
   deleteProjectApi,
+  fetchBotsApi,
   fetchProject,
   fetchProjectMeetings,
   fetchProjects,
   ProjectMeetingItem,
   ProjectSummary,
+  regenerateAccessCodeApi,
   updateProjectApi
 } from '@/lib/projects/api';
 import { ProjectMeetingsTab } from '@/components/projects/ProjectMeetingsTab';
 import { ProjectSettingsTab } from '@/components/projects/ProjectSettingsTab';
 import { ProjectAskTab } from '@/components/projects/ProjectAskTab';
+import { SendBotModal } from '@/components/projects/SendBotModal';
+import { BotSessionBanner } from '@/components/projects/BotSessionBanner';
 
 type TabKey = 'meetings' | 'overview' | 'ask' | 'settings';
 
@@ -36,6 +42,8 @@ export default function ProjectDetailPage() {
   const [tab, setTab] = useState<TabKey>('meetings');
   const [sort, setSort] = useState<'recent' | 'oldest' | 'title'>('recent');
   const [searchQuery, setSearchQuery] = useState('');
+  const [botModalOpen, setBotModalOpen] = useState(false);
+  const [bots, setBots] = useState<BotSessionView[]>([]);
   const [toast, setToast] = useState<{
     message: string;
     undoMove?: { meetingIds: string[]; previousProjectIds: Record<string, string | null> };
@@ -44,15 +52,17 @@ export default function ProjectDetailPage() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [projList, meetingsData, projDetail] = await Promise.all([
+      const [projList, meetingsData, projDetail, botsData] = await Promise.all([
         fetchProjects(false),
         fetchProjectMeetings(rawId, { sort, q: searchQuery, limit: 50, offset: 0 }),
-        isUnassigned ? Promise.resolve(null) : fetchProject(rawId)
+        isUnassigned ? Promise.resolve(null) : fetchProject(rawId),
+        isUnassigned ? Promise.resolve({ bots: [] }) : fetchBotsApi(rawId).catch(() => ({ bots: [] }))
       ]);
       setAllProjects(projList.projects);
       setMeetings(meetingsData.items);
       setTotal(meetingsData.total);
       if (projDetail) setProject(projDetail);
+      setBots(botsData.bots);
     } catch (err) {
       const e = err as Error & { status?: number };
       if (e.status === 404 || e.status === 401) {
@@ -126,12 +136,58 @@ export default function ProjectDetailPage() {
   const displayTitle = isUnassigned ? 'Unassigned Meetings' : project?.name ?? 'Loading…';
 
   return (
-    <div className="min-h-screen bg-stage text-ink">
+    <AppShell
+      title={
+        <span className="inline-flex items-center gap-2">
+          <Link href="/projects" className="text-muted hover:text-ink font-medium">
+            Projects
+          </Link>
+          <span className="text-muted-2">/</span>
+          <span>{displayTitle}</span>
+        </span>
+      }
+      subtitle={
+        isUnassigned
+          ? 'Meetings not yet assigned to any project'
+          : project?.description || 'Project workspace & AI knowledge base'
+      }
+      headerActions={
+        !isUnassigned && project ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {project.role !== 'member' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setBotModalOpen(true)}
+                  className="rounded-pill border border-accent/40 bg-mint px-3.5 py-1.5 text-xs font-semibold text-accent-deep hover:bg-accent/15 min-h-[36px]"
+                >
+                  Send Vinxa Bot to Meet
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRecordInProject}
+                  className="rounded-pill bg-accent text-accent-ink px-3.5 py-1.5 text-xs font-semibold shadow-soft hover:bg-accent-deep min-h-[36px]"
+                >
+                  Record in project
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => setTab('ask')}
+              className="rounded-pill border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface-2 min-h-[36px]"
+            >
+              Ask project
+            </button>
+          </div>
+        ) : undefined
+      }
+    >
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 right-5 z-50 rounded-pill border border-accent/50 bg-surface-2 px-4 py-2 text-xs font-semibold text-ink shadow-xl flex items-center gap-3"
+          className="fixed bottom-5 right-5 z-50 rounded-pill border border-accent/40 bg-surface px-4 py-2 text-xs font-semibold text-ink shadow-card flex items-center gap-3"
         >
           <span>{toast.message}</span>
           {toast.undoMove && (
@@ -146,41 +202,10 @@ export default function ProjectDetailPage() {
         </div>
       )}
 
-      <header className="border-b border-line bg-stage/95 sticky top-0 z-20 backdrop-blur">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
-          <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
-            <Link href="/projects" className="text-muted hover:text-ink font-semibold shrink-0">
-              ← Projects
-            </Link>
-            <span aria-hidden="true" className="text-muted">/</span>
-            <span className="font-bold text-ink truncate">{displayTitle}</span>
-          </nav>
-
-          {!isUnassigned && project && (
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleRecordInProject}
-                className="rounded-pill bg-accent text-accent-ink px-3.5 py-1.5 text-xs font-bold hover:brightness-105 min-h-[36px]"
-              >
-                Record in project
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('ask')}
-                className="rounded-pill border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink hover:border-accent min-h-[36px]"
-              >
-                Ask project
-              </button>
-            </div>
-          )}
-        </div>
-      </header>
-
-      <div className="border-b border-line bg-stage">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-4">
+      <div className="border-b border-line bg-surface/60">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <div className="flex items-center gap-2.5">
                 {!isUnassigned && project && (
                   <span
@@ -189,23 +214,55 @@ export default function ProjectDetailPage() {
                     style={{ backgroundColor: `var(--spk-${(project.colorIndex % 8) + 1}-dot)` }}
                   />
                 )}
-                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-ink">
+                <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-ink">
                   {displayTitle}
                 </h1>
               </div>
-              <p className="text-sm text-muted">
+              <p className="text-xs sm:text-sm text-muted">
                 {isUnassigned
                   ? 'Meetings not yet assigned to any project. Shift them into a project or delete old recordings.'
                   : project?.description || 'No project description.'}
               </p>
             </div>
 
-            <div className="flex items-center gap-3 text-xs font-mono text-muted">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-muted">
+              {!isUnassigned && project?.role === 'owner' && project.accessCode && (
+                <div className="inline-flex items-center gap-2 rounded-pill border border-accent/30 bg-mint/70 px-3 py-1 text-ink">
+                  <span className="text-[11px] font-sans text-muted">Access code:</span>
+                  <span className="font-bold text-accent-deep">{project.accessCode}</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(project.accessCode!);
+                      showToast('Access code copied');
+                    }}
+                    className="font-sans text-[11px] font-semibold text-ink hover:text-accent underline"
+                  >
+                    Copy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await regenerateAccessCodeApi(project.id);
+                      setProject((p) => (p ? { ...p, accessCode: res.accessCode } : p));
+                      showToast('Access code regenerated');
+                    }}
+                    className="font-sans text-[11px] text-muted hover:text-ink"
+                  >
+                    Rotate
+                  </button>
+                </div>
+              )}
+              {!isUnassigned && project?.role === 'member' && (
+                <span className="rounded-pill border border-accent/30 bg-mint px-3 py-1 font-sans font-semibold text-accent-deep">
+                  Shared member
+                </span>
+              )}
               <span className="rounded-pill border border-line bg-surface px-3 py-1 text-ink">
                 {total} {total === 1 ? 'meeting' : 'meetings'}
               </span>
               {project && project.openActionItemCount > 0 && (
-                <span className="rounded-pill border border-warn/40 bg-warn-bg px-3 py-1 text-warn">
+                <span className="rounded-pill border border-warn/30 bg-warn-bg px-3 py-1 text-warn">
                   {project.openActionItemCount} open actions
                 </span>
               )}
@@ -213,23 +270,23 @@ export default function ProjectDetailPage() {
           </div>
 
           {!isUnassigned && (
-            <nav aria-label="Project sections" className="flex items-center gap-2 overflow-x-auto pb-1">
+            <nav aria-label="Project sections" className="flex items-center gap-2 overflow-x-auto pb-0.5">
               {(
                 [
                   { id: 'meetings', label: 'Meetings' },
                   { id: 'overview', label: 'Overview' },
                   { id: 'ask', label: 'Ask this project' },
-                  { id: 'settings', label: 'Settings' }
+                  ...(project?.role !== 'member' ? [{ id: 'settings' as const, label: 'Settings' }] : [])
                 ] as const
               ).map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
-                  className={`rounded-pill px-4 py-1.5 text-xs font-semibold shrink-0 min-h-[36px] border ${
+                  className={`rounded-pill px-4 py-1.5 text-xs font-semibold shrink-0 min-h-[36px] border transition-colors ${
                     tab === t.id
-                      ? 'bg-accent text-accent-ink border-accent'
-                      : 'bg-surface text-muted border-line hover:text-ink'
+                      ? 'bg-accent text-accent-ink border-accent shadow-soft'
+                      : 'bg-surface text-muted border-line hover:text-ink hover:bg-surface-2'
                   }`}
                 >
                   {t.label}
@@ -240,10 +297,22 @@ export default function ProjectDetailPage() {
         </div>
       </div>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-7 space-y-6">
+        {!isUnassigned && (
+          <BotSessionBanner
+            bots={bots}
+            onBotUpdated={(updated) =>
+              setBots((prev) => prev.map((b) => (b.id === updated.id ? updated : b)))
+            }
+            onSessionCompleted={() => void loadAll()}
+            onRetry={() => setBotModalOpen(true)}
+          />
+        )}
+
         {(tab === 'meetings' || isUnassigned) && (
           <ProjectMeetingsTab
             projectId={isUnassigned ? null : rawId}
+            isOwner={isUnassigned || project?.role !== 'member'}
             meetings={meetings}
             total={total}
             loading={loading}
@@ -255,7 +324,9 @@ export default function ProjectDetailPage() {
             onMoveMeetings={handleMoveMeetings}
             onDeleteMeeting={handleDeleteMeeting}
             onCopyShareLink={async (token) => {
-              const url = `${window.location.origin}/n/${token}`;
+              const base =
+                process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, '') || window.location.origin;
+              const url = `${base}/share/${token}`;
               await navigator.clipboard.writeText(url);
               showToast('Share link copied');
             }}
@@ -304,7 +375,23 @@ export default function ProjectDetailPage() {
             }}
           />
         )}
-      </main>
-    </div>
+      </div>
+
+      <SendBotModal
+        open={botModalOpen}
+        projects={allProjects}
+        defaultProjectId={isUnassigned ? null : rawId}
+        onClose={() => setBotModalOpen(false)}
+        onStarted={(bot, deduplicated) => {
+          setBots((prev) => [bot, ...prev.filter((b) => b.id !== bot.id)]);
+          showToast(
+            deduplicated
+              ? 'Vinxa Bot is already active in this Google Meet'
+              : 'Vinxa AI Notetaker is joining the meeting'
+          );
+          void loadAll();
+        }}
+      />
+    </AppShell>
   );
 }

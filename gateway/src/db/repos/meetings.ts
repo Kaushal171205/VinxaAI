@@ -10,6 +10,8 @@ export interface CreateMeetingParams {
   projectId?: string | null;
   language?: string;
   roster?: string[];
+  source?: 'browser' | 'bot';
+  meetUrl?: string | null;
 }
 
 /**
@@ -25,6 +27,8 @@ export async function createMeeting(params: CreateMeetingParams): Promise<Meetin
       projectId: params.projectId ?? null,
       language: params.language || 'en',
       roster: params.roster ?? [],
+      source: params.source ?? 'browser',
+      meetUrl: params.meetUrl ?? null,
       status: 'recording'
     })
     .returning();

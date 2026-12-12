@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { ThemeToggle } from '@/components/layout/ThemeToggle';
 import { SpeakerPill } from '@/src/ui';
 import { PublicSpeaker } from './types';
 
@@ -31,22 +32,33 @@ export function NotesAppBar({
   const [moreOpen, setMoreOpen] = useState(false);
 
   return (
-    <div className="no-print sticky top-0 z-30 border-b border-line bg-stage/95 backdrop-blur">
+    <div className="no-print sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur shadow-soft">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           {isOwner ? (
             <Link
-              href="/record"
-              className="inline-flex items-center gap-1.5 rounded-pill border border-line-soft bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent shrink-0"
+              href="/projects"
+              className="inline-flex items-center gap-2 rounded-pill border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent shrink-0"
             >
-              ← New recording
+              <span
+                aria-hidden="true"
+                className="w-4 h-4 rounded-md bg-gradient-to-br from-indigo-600 to-violet-600 text-white text-[10px] font-bold flex items-center justify-center"
+              >
+                W
+              </span>
+              <span>Workspace</span>
             </Link>
           ) : (
             <Link
               href="/"
               className="inline-flex items-center gap-2 text-sm font-extrabold tracking-tight text-ink shrink-0"
             >
-              <span aria-hidden="true" className="w-4 h-4 rounded bg-accent inline-block" />
+              <span
+                aria-hidden="true"
+                className="w-5 h-5 rounded-md bg-gradient-to-br from-indigo-600 to-violet-600 text-white text-[11px] font-bold flex items-center justify-center"
+              >
+                W
+              </span>
               <span>WrapUp</span>
             </Link>
           )}
@@ -68,19 +80,20 @@ export function NotesAppBar({
             <span className="text-ink font-medium truncate max-w-[260px]">{title}</span>
           </nav>
           {isOwner && (
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-pill bg-surface-2 text-accent border border-line-soft shrink-0">
+            <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-pill bg-mint text-accent-deep border border-accent/20 shrink-0">
               Owner
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0 relative">
+          <ThemeToggle compact />
           {isOwner ? (
             <>
               <button
                 type="button"
                 onClick={onShareClick}
-                className="rounded-pill bg-accent text-accent-ink px-4 py-1.5 text-xs font-bold hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent min-h-[36px]"
+                className="rounded-pill bg-accent text-accent-ink px-4 py-1.5 text-xs font-semibold shadow-soft hover:bg-accent-deep focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent min-h-[36px]"
               >
                 Share
               </button>
@@ -90,14 +103,14 @@ export function NotesAppBar({
                   aria-expanded={moreOpen}
                   aria-haspopup="menu"
                   onClick={() => setMoreOpen((v) => !v)}
-                  className="rounded-pill border border-line-soft bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent min-h-[36px]"
+                  className="rounded-pill border border-line bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent min-h-[36px]"
                 >
                   More ▾
                 </button>
                 {moreOpen && (
                   <div
                     role="menu"
-                    className="absolute right-0 mt-2 w-48 rounded-2xl border border-line bg-surface shadow-2xl py-1.5 text-xs z-40"
+                    className="absolute right-0 mt-2 w-48 rounded-xl border border-line bg-surface shadow-card py-1.5 text-xs z-40"
                   >
                     {hasShareLink && onOpenPublicPage && (
                       <button
@@ -232,14 +245,14 @@ export function NotesHeader({
   });
 
   return (
-    <header className="border-b border-line bg-stage">
+    <header className="border-b border-line bg-surface/60">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-2 min-w-0">
+          <div className="space-y-1.5 min-w-0">
             <p className="text-xs font-bold uppercase tracking-eyebrow text-accent">
-              {isOwner ? 'WrapUp · Your notes' : 'WrapUp · Shared notes'}
+              {isOwner ? 'WrapUp · Meeting Workspace' : 'WrapUp · Shared notes'}
             </p>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-ink leading-tight">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-ink leading-tight">
               {title}
             </h1>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">

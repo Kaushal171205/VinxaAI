@@ -4,17 +4,22 @@ import {
   bulkMoveMeetings,
   createProject,
   deleteProject,
+  getProjectAccessRole,
   getProjectByIdForOwner,
+  joinProjectByCode,
   listProjectMeetings,
   listProjectsForOwner,
   ProjectConflictError,
+  regenerateProjectAccessCode,
   updateProject,
   verifyWorkspaceKeyExists
 } from '../db/repos/projects.js';
 import {
   checkRegistryRateLimit,
+  extractOwnerToken,
   hashOwnerToken,
   isValidOwnerTokenFormat,
+  mintOwnerToken,
   requireWorkspaceOwner,
   setOwnerCookie
 } from './auth.js';
@@ -42,6 +47,10 @@ const MoveMeetingsSchema = z.object({
 
 const RestoreWorkspaceSchema = z.object({
   key: z.string().trim()
+});
+
+const JoinProjectSchema = z.object({
+  code: z.string().trim().min(4).max(32)
 });
 
 const ProjectAskBodySchema = z.object({
@@ -175,6 +184,66 @@ export async function registerProjectRoutes(fastify: FastifyInstance): Promise<v
   });
 
   /**
+   * POST /projects/join
+   * Join a project using its access code. Mints a workspace token cookie if caller has none.
+   */
+  fastify.post('/projects/join', async (req, reply) => {
+    if (!checkRegistryRateLimit(`join:${req.ip || '127.0.0.1'}`, 20)) {
+      return reply.status(429).send({ code: 'RATE_LIMIT_EXCEEDED', message: 'Too many requests.' });
+    }
+
+    const parsed = JoinProjectSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return reply.status(400).send({ code: 'INVALID_BODY', message: 'Valid access code is required.' });
+    }
+
+    const incoming = extractOwnerToken(req);
+    const callerToken =
+      incoming && isValidOwnerTokenFormat(incoming) ? incoming : mintOwnerToken();
+    const callerHash = hashOwnerToken(callerToken);
+
+    const joined = await joinProjectByCode(parsed.data.code, callerHash);
+    if (!joined) {
+      return reply.status(404).send({
+        code: 'INVALID_ACCESS_CODE',
+        message: 'Invalid or expired project access code.'
+      });
+    }
+
+    setOwnerCookie(reply, callerToken);
+    return reply.send({
+      joined: true,
+      role: joined.role,
+      project: {
+        id: joined.project.id,
+        name: joined.project.name,
+        description: joined.project.description,
+        colorIndex: joined.project.colorIndex
+      }
+    });
+  });
+
+  /**
+   * POST /projects/:id/access-code/regenerate
+   * Owner-only: rotates the project access code.
+   */
+  fastify.post<{ Params: { id: string } }>('/projects/:id/access-code/regenerate', async (req, reply) => {
+    const auth = await requireWorkspaceOwner(req, reply);
+    if (!auth) return;
+
+    if (!UuidSchema.safeParse(req.params.id).success) {
+      return reply.status(404).send({ code: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
+    }
+
+    const accessCode = await regenerateProjectAccessCode(req.params.id, auth.ownerTokenHash);
+    if (!accessCode) {
+      return reply.status(404).send({ code: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
+    }
+
+    return reply.send({ accessCode });
+  });
+
+  /**
    * GET /projects/:id
    */
   fastify.get<{ Params: { id: string } }>('/projects/:id', async (req, reply) => {
@@ -185,16 +254,18 @@ export async function registerProjectRoutes(fastify: FastifyInstance): Promise<v
       return reply.status(404).send({ code: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
     }
 
-    const project = await getProjectByIdForOwner(req.params.id, auth.ownerTokenHash);
-    if (!project) {
+    const access = await getProjectAccessRole(req.params.id, auth.ownerTokenHash);
+    if (!access) {
       return reply.status(404).send({ code: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
     }
 
     const all = await listProjectsForOwner(auth.ownerTokenHash, true);
-    const stats = all.projects.find((p) => p.id === project.id);
+    const stats = all.projects.find((p) => p.id === access.project.id);
 
     return reply.send({
-      ...project,
+      ...access.project,
+      accessCode: access.role === 'owner' ? access.project.accessCode : null,
+      role: access.role,
       meetingCount: stats?.meetingCount ?? 0,
       lastMeetingAt: stats?.lastMeetingAt ?? null,
       openActionItemCount: stats?.openActionItemCount ?? 0
@@ -267,11 +338,11 @@ export async function registerProjectRoutes(fastify: FastifyInstance): Promise<v
       if (!UuidSchema.safeParse(rawId).success) {
         return reply.status(404).send({ code: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
       }
-      const proj = await getProjectByIdForOwner(rawId, auth.ownerTokenHash);
-      if (!proj) {
+      const access = await getProjectAccessRole(rawId, auth.ownerTokenHash);
+      if (!access) {
         return reply.status(404).send({ code: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
       }
-      targetId = proj.id;
+      targetId = access.project.id;
     }
 
     const q = req.query as { sort?: string; q?: string; limit?: string; offset?: string } | undefined;
@@ -292,7 +363,7 @@ export async function registerProjectRoutes(fastify: FastifyInstance): Promise<v
 
   /**
    * POST /projects/:id/ask
-   * Owner-authenticated project-wide RAG Q&A (SSE streaming or JSON).
+   * Owner/Member-authenticated project-wide RAG Q&A (SSE streaming or JSON).
    */
   fastify.post<{ Params: { id: string } }>('/projects/:id/ask', async (req, reply) => {
     const auth = await requireWorkspaceOwner(req, reply);
@@ -306,10 +377,11 @@ export async function registerProjectRoutes(fastify: FastifyInstance): Promise<v
       return reply.status(404).send({ code: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
     }
 
-    const project = await getProjectByIdForOwner(req.params.id, auth.ownerTokenHash);
-    if (!project) {
+    const access = await getProjectAccessRole(req.params.id, auth.ownerTokenHash);
+    if (!access) {
       return reply.status(404).send({ code: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
     }
+    const project = access.project;
 
     const parsed = ProjectAskBodySchema.safeParse(req.body ?? {});
     if (!parsed.success) {

@@ -1,5 +1,6 @@
 {
   "name": "2_remote_speakers_clean",
+  "source": "SYNTHETIC",
   "description": "Two remote speakers taking clean turns",
   "roster": ["Priya", "Marcus"],
   "groundTruth": [
